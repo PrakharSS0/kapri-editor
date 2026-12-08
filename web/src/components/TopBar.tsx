@@ -4,6 +4,7 @@ import {
   Download,
   Eye,
   FolderOpen,
+  ImagePlus,
   RotateCcw,
   Zap,
 } from "lucide-react";
@@ -11,12 +12,17 @@ import type { ImageMetadata } from "../types/editor";
 
 interface TopBarProps {
   metadata: ImageMetadata | null;
+  layerCount: number;
   lastRenderMs: number | null;
   hasEdits: boolean;
+  hasResettableLayerState: boolean;
+  hasVisibleLayers: boolean;
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
+  isAddingLayer: boolean;
   isExporting: boolean;
   onSelectFile: (file: File) => void;
+  onAddOverlayImage: (file: File) => void;
   onSetComparing: (comparing: boolean) => void;
   onResetAll: () => void;
   onOpenExport: () => void;
@@ -24,22 +30,36 @@ interface TopBarProps {
 
 export function TopBar({
   metadata,
+  layerCount,
   lastRenderMs,
   hasEdits,
+  hasResettableLayerState,
+  hasVisibleLayers,
   isComparingOriginal,
   isLoadingImage,
+  isAddingLayer,
   isExporting,
   onSelectFile,
+  onAddOverlayImage,
   onSetComparing,
   onResetAll,
   onOpenExport,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const addImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       onSelectFile(file);
+    }
+    e.target.value = "";
+  };
+
+  const handleOverlayFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onAddOverlayImage(file);
     }
     e.target.value = "";
   };
@@ -77,6 +97,11 @@ export function TopBar({
             <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-400 shrink-0">
               {metadata.fullWidth} × {metadata.fullHeight} ({megapixels} MP)
             </span>
+            {layerCount > 1 && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-[11px] font-mono text-amber-300 shrink-0">
+                {layerCount} layers
+              </span>
+            )}
             {lastRenderMs !== null && (
               <span
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/50 border border-emerald-800/40 text-[11px] font-mono text-emerald-400 shrink-0"
@@ -100,10 +125,18 @@ export function TopBar({
           className="hidden"
         />
 
+        <input
+          ref={addImageInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif"
+          onChange={handleOverlayFileChange}
+          className="hidden"
+        />
+
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          disabled={isLoadingImage || isExporting}
+          disabled={isLoadingImage || isAddingLayer || isExporting}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors disabled:opacity-50 cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
@@ -112,6 +145,17 @@ export function TopBar({
 
         {metadata && (
           <>
+            <button
+              type="button"
+              onClick={() => addImageInputRef.current?.click()}
+              disabled={isLoadingImage || isAddingLayer || isExporting}
+              title="Add an image overlay layer on top of the canvas"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>Add Image</span>
+            </button>
+
             <button
               type="button"
               onPointerDown={() => onSetComparing(true)}
@@ -133,8 +177,8 @@ export function TopBar({
             <button
               type="button"
               onClick={onResetAll}
-              disabled={!hasEdits || isExporting}
-              title="Reset all adjustments to neutral"
+              disabled={!hasResettableLayerState || isExporting}
+              title="Reset selected layer adjustments & position"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -144,8 +188,13 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenExport}
-              disabled={isExporting || isLoadingImage}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-sm shadow-amber-500/20 transition-colors disabled:opacity-50 cursor-pointer"
+              disabled={isExporting || isLoadingImage || isAddingLayer || !hasVisibleLayers}
+              title={
+                hasVisibleLayers
+                  ? "Export full-resolution composite"
+                  : "Enable at least one visible layer to export"
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-sm shadow-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 stroke-[2.3]" />
               <span>Export Full-Res</span>

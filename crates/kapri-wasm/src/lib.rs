@@ -5,7 +5,9 @@ pub mod buffers;
 pub mod effects;
 
 use buffers::ResolutionBuffers;
-pub use effects::{crop::CropParams, texture::TextureParams, tone::EditParams};
+pub use effects::{
+    crop::CropParams, stylize::StylizeParams, texture::TextureParams, tone::EditParams,
+};
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
 use wasm_bindgen::prelude::*;
@@ -118,15 +120,16 @@ impl PhotoEditorEngine {
         self.preview.out_height()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture pass on the preview buffer.
+    /// Execute the geometric + Linear-RGB tone/color + texture + stylize pass on the preview buffer.
     pub fn render_preview(
         &mut self,
         params: &EditParams,
         texture: &TextureParams,
+        stylize: &StylizeParams,
         crop: &CropParams,
     ) -> Result<(), JsError> {
         self.preview
-            .render_pipeline(*params, *texture, *crop, 1.0)?;
+            .render_pipeline(*params, *texture, *stylize, *crop, 1.0)?;
         Ok(())
     }
 
@@ -140,11 +143,12 @@ impl PhotoEditorEngine {
         self.preview.rgba_out.as_slice().len()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture pass on the full-resolution buffer.
+    /// Execute the geometric + Linear-RGB tone/color + texture + stylize pass on the full-resolution buffer.
     pub fn render_full(
         &mut self,
         params: &EditParams,
         texture: &TextureParams,
+        stylize: &StylizeParams,
         crop: &CropParams,
     ) -> Result<(), JsError> {
         let full_max = self.full.src_width().max(self.full.src_height()) as f32;
@@ -155,7 +159,7 @@ impl PhotoEditorEngine {
             .max(1) as f32;
         let res_scale = (full_max / prev_max).max(1.0);
         self.full
-            .render_pipeline(*params, *texture, *crop, res_scale)?;
+            .render_pipeline(*params, *texture, *stylize, *crop, res_scale)?;
         Ok(())
     }
 
@@ -192,12 +196,13 @@ mod tests {
 
         let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, 0.1, -0.1, false);
         let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
         engine
-            .render_preview(&params, &texture, &crop)
+            .render_preview(&params, &texture, &stylize, &crop)
             .expect("preview render should succeed");
         engine
-            .render_full(&params, &texture, &crop)
+            .render_full(&params, &texture, &stylize, &crop)
             .expect("full render should succeed");
 
         assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
@@ -221,12 +226,13 @@ mod tests {
         let crop = CropParams::new(0.25, 0.0, 0.50, 1.0, 15.0, 0.05, -0.05, 0.25);
         let neutral = EditParams::neutral();
         let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
 
         engine
-            .render_preview(&neutral, &texture, &crop)
+            .render_preview(&neutral, &texture, &stylize, &crop)
             .expect("cropped preview should render");
         engine
-            .render_full(&neutral, &texture, &crop)
+            .render_full(&neutral, &texture, &stylize, &crop)
             .expect("cropped full-res should render");
 
         assert_eq!(engine.preview_out_width(), 50);
@@ -253,10 +259,11 @@ mod tests {
             ..EditParams::neutral()
         };
         let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
 
         engine
-            .render_full(&invert_only, &texture, &crop)
+            .render_full(&invert_only, &texture, &stylize, &crop)
             .expect("invert render should succeed");
 
         let out =
@@ -266,5 +273,199 @@ mod tests {
         assert_eq!(&out[4..8], &[255, 255, 255, 200]);
         assert_eq!(&out[8..12], &[0, 255, 255, 255]);
         assert!((out[12] as i32 - 127).abs() <= 1);
+    }
+
+    #[test]
+    fn engine_applies_all_dither_algorithms_color_selectors_and_pixel_scale() {
+        let width = 16;
+        let height = 16;
+        let mut rgba = vec![0u8; width * height * 4];
+        for (i, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = i % width;
+            let y = i / width;
+            *px = [
+                ((x * 16).min(255)) as u8,
+                ((y * 16).min(255)) as u8,
+                128,
+                175,
+            ];
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
+        let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
+        let crop = CropParams::neutral();
+
+        // 1. Monochrome 2-color test across all 7 dithering modes + alpha preservation
+        for mode in [
+            effects::stylize::DITHER_BAYER_4X4,
+            effects::stylize::DITHER_BAYER_ORDERED,
+            effects::stylize::DITHER_KNOLL,
+            effects::stylize::DITHER_FLOYD_STEINBERG,
+            effects::stylize::DITHER_ATKINSON,
+            effects::stylize::DITHER_JARVIS_JUDICE_NINKE,
+            effects::stylize::DITHER_DIZZY,
+        ] {
+            let stylize = StylizeParams::new(
+                mode,
+                effects::stylize::COLOR_SELECT_KMEANS,
+                true,
+                2,
+                1.0,
+                1,
+                effects::stylize::HALFTONE_OFF,
+                8.0,
+                45.0,
+            );
+            engine
+                .render_full(&neutral, &texture, &stylize, &crop)
+                .expect("monochrome dither render should succeed");
+
+            let out = unsafe {
+                std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len())
+            };
+            let (out_pixels, _) = out.as_chunks::<4>();
+            for px in out_pixels {
+                assert!(
+                    px[0] == 0 || px[0] == 255,
+                    "expected 1-bit quantized R in mode {mode}, got {}",
+                    px[0]
+                );
+                assert_eq!(px[0], px[1]);
+                assert_eq!(px[1], px[2]);
+                assert_eq!(px[3], 175);
+            }
+        }
+
+        // 2. Picked color palette (K-means, Median cut, Popularity) with num_colors = 4 + pixel_scale = 2
+        for selector in [
+            effects::stylize::COLOR_SELECT_KMEANS,
+            effects::stylize::COLOR_SELECT_MEDIAN_CUT,
+            effects::stylize::COLOR_SELECT_POPULARITY,
+        ] {
+            let stylize = StylizeParams::new(
+                effects::stylize::DITHER_JARVIS_JUDICE_NINKE,
+                selector,
+                false,
+                4,
+                1.0,
+                2,
+                effects::stylize::HALFTONE_OFF,
+                8.0,
+                45.0,
+            );
+            engine
+                .render_full(&neutral, &texture, &stylize, &crop)
+                .expect("picked palette render should succeed");
+
+            let out = unsafe {
+                std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len())
+            };
+            let (out_pixels, _) = out.as_chunks::<4>();
+            let mut distinct = std::collections::HashSet::new();
+            for px in out_pixels {
+                distinct.insert([px[0], px[1], px[2]]);
+                assert_eq!(px[3], 175);
+            }
+            assert!(
+                distinct.len() <= 4,
+                "expected at most 4 distinct colors, got {}",
+                distinct.len()
+            );
+            // Verify 2x2 pixel block uniformity at top-left
+            assert_eq!(&out[0..3], &out[4..7]);
+            assert_eq!(&out[0..3], &out[width * 4..width * 4 + 3]);
+        }
+    }
+
+    #[test]
+    fn engine_applies_monochrome_and_cmyk_halftone() {
+        let width = 32;
+        let height = 32;
+        let mut rgba = vec![0u8; width * height * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = [210, 110, 70, 255];
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
+        let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
+        let crop = CropParams::neutral();
+
+        // Monochrome halftone produces grayscale pixels
+        let mono_halftone = StylizeParams::new(
+            effects::stylize::DITHER_OFF,
+            effects::stylize::COLOR_SELECT_KMEANS,
+            false,
+            8,
+            1.0,
+            1,
+            effects::stylize::HALFTONE_MONOCHROME,
+            8.0,
+            45.0,
+        );
+        engine
+            .render_full(&neutral, &texture, &mono_halftone, &crop)
+            .expect("mono halftone render should succeed");
+        let out_mono =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        let (mono_pixels, _) = out_mono.as_chunks::<4>();
+        for px in mono_pixels {
+            assert_eq!(px[0], px[1]);
+            assert_eq!(px[1], px[2]);
+        }
+
+        // CMYK halftone preserves color modulation across channels
+        let cmyk_halftone = StylizeParams::new(
+            effects::stylize::DITHER_OFF,
+            effects::stylize::COLOR_SELECT_KMEANS,
+            false,
+            8,
+            1.0,
+            1,
+            effects::stylize::HALFTONE_CMYK,
+            8.0,
+            45.0,
+        );
+        engine
+            .render_full(&neutral, &texture, &cmyk_halftone, &crop)
+            .expect("cmyk halftone render should succeed");
+        let out_cmyk =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        let (cmyk_pixels, _) = out_cmyk.as_chunks::<4>();
+        assert!(cmyk_pixels
+            .iter()
+            .any(|px| px[0] != px[1] || px[1] != px[2]));
+    }
+
+    #[test]
+    fn rotated_opaque_image_has_transparent_out_of_bounds_corners() {
+        let width = 32;
+        let height = 32;
+        let mut rgba = vec![0u8; width * height * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = [200, 140, 80, 255];
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
+        let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
+        let rotated = CropParams::new(0.0, 0.0, 1.0, 1.0, 45.0, 0.0, 0.0, 0.0);
+
+        engine
+            .render_full(&neutral, &texture, &stylize, &rotated)
+            .expect("rotated render should succeed");
+
+        let out =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        // Corner (0, 0) lies outside the rotated 32x32 square -> transparent
+        assert_eq!(out[3], 0);
+        // Center (16, 16) stays solid opaque
+        let center_idx = (16 * width + 16) * 4;
+        assert_eq!(out[center_idx + 3], 255);
     }
 }

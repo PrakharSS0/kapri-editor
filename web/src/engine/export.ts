@@ -1,4 +1,11 @@
 import type { ExportFormat, ExportOptions, FramePayload } from "../types/editor";
+import type { NormalizedRect } from "../types/layers";
+
+export interface CompositeLayerFrame {
+  frame: FramePayload;
+  rect: NormalizedRect;
+  opacity: number;
+}
 
 const EXTENSION_BY_FORMAT: Record<ExportFormat, string> = {
   "image/png": "png",
@@ -19,21 +26,8 @@ export function buildExportFileName(baseName: string, format: ExportFormat): str
   return `${stem}.${ext}`;
 }
 
-/**
- * Encodes a full-resolution `RGBA8` frame from the WASM engine into PNG, JPEG, or WebP
- * and triggers a browser file download.
- */
-export async function exportFullResFrame(
-  frame: FramePayload,
-  options: ExportOptions
-): Promise<void> {
-  const { width, height, buffer } = frame;
-  const clamped = new Uint8ClampedArray(buffer);
-  const imageData = new ImageData(clamped, width, height);
-
-  const blob = await encodeImageDataToBlob(imageData, options.format, options.quality);
+function triggerBlobDownload(blob: Blob, options: ExportOptions): void {
   const finalName = buildExportFileName(options.fileName, options.format);
-
   const url = URL.createObjectURL(blob);
   try {
     const anchor = document.createElement("a");
@@ -47,6 +41,138 @@ export async function exportFullResFrame(
     // Allow browser download manager to initiate stream before revoking object URL
     setTimeout(() => URL.revokeObjectURL(url), 5_000);
   }
+}
+
+/**
+ * Encodes a full-resolution `RGBA8` frame from the WASM engine into PNG, JPEG, or WebP
+ * and triggers a browser file download.
+ */
+export async function exportFullResFrame(
+  frame: FramePayload,
+  options: ExportOptions
+): Promise<void> {
+  const { width, height, buffer } = frame;
+  const clamped = new Uint8ClampedArray(buffer);
+  const imageData = new ImageData(clamped, width, height);
+
+  const blob = await encodeImageDataToBlob(imageData, options.format, options.quality);
+  triggerBlobDownload(blob, options);
+}
+
+/**
+ * Composites an ordered (bottom-to-top) stack of full-resolution WASM layer frames
+ * onto an output canvas of `(outputWidth, outputHeight)` and triggers a browser download.
+ */
+export async function exportCompositedLayers(
+  layers: CompositeLayerFrame[],
+  outputWidth: number,
+  outputHeight: number,
+  options: ExportOptions
+): Promise<void> {
+  const width = Math.max(1, Math.round(outputWidth));
+  const height = Math.max(1, Math.round(outputHeight));
+  const clampedQuality = Math.min(1, Math.max(0.1, options.quality));
+
+  if (typeof OffscreenCanvas !== "undefined") {
+    const compCanvas = new OffscreenCanvas(width, height);
+    const compCtx = compCanvas.getContext("2d");
+    if (!compCtx) {
+      throw new Error("Could not create 2D context for composite export.");
+    }
+    compCtx.imageSmoothingEnabled = true;
+    compCtx.imageSmoothingQuality = "high";
+
+    if (options.format === "image/jpeg") {
+      compCtx.fillStyle = "#ffffff";
+      compCtx.fillRect(0, 0, width, height);
+    }
+
+    for (const { frame, rect, opacity } of layers) {
+      const clampedAlpha = Math.min(1, Math.max(0, opacity));
+      if (clampedAlpha <= 0) continue;
+
+      const layerCanvas = new OffscreenCanvas(frame.width, frame.height);
+      const layerCtx = layerCanvas.getContext("2d");
+      if (!layerCtx) {
+        throw new Error("Could not create 2D context for layer export.");
+      }
+      const imgData = new ImageData(
+        new Uint8ClampedArray(frame.buffer),
+        frame.width,
+        frame.height
+      );
+      layerCtx.putImageData(imgData, 0, 0);
+      compCtx.globalAlpha = clampedAlpha;
+      compCtx.drawImage(
+        layerCanvas,
+        rect.left * width,
+        rect.top * height,
+        rect.width * width,
+        rect.height * height
+      );
+    }
+    compCtx.globalAlpha = 1;
+
+    const blob = await compCanvas.convertToBlob(
+      options.format === "image/png"
+        ? { type: options.format }
+        : { type: options.format, quality: clampedQuality }
+    );
+    triggerBlobDownload(blob, options);
+    return;
+  }
+
+  const compCanvas = document.createElement("canvas");
+  compCanvas.width = width;
+  compCanvas.height = height;
+  const compCtx = compCanvas.getContext("2d");
+  if (!compCtx) {
+    throw new Error("Could not create 2D canvas context for composite export.");
+  }
+  compCtx.imageSmoothingEnabled = true;
+  compCtx.imageSmoothingQuality = "high";
+
+  if (options.format === "image/jpeg") {
+    compCtx.fillStyle = "#ffffff";
+    compCtx.fillRect(0, 0, width, height);
+  }
+
+  for (const { frame, rect, opacity } of layers) {
+    const clampedAlpha = Math.min(1, Math.max(0, opacity));
+    if (clampedAlpha <= 0) continue;
+
+    const layerCanvas = document.createElement("canvas");
+    layerCanvas.width = frame.width;
+    layerCanvas.height = frame.height;
+    const layerCtx = layerCanvas.getContext("2d");
+    if (!layerCtx) {
+      throw new Error("Could not create 2D layer canvas context for export.");
+    }
+    const imgData = new ImageData(
+      new Uint8ClampedArray(frame.buffer),
+      frame.width,
+      frame.height
+    );
+    layerCtx.putImageData(imgData, 0, 0);
+    compCtx.globalAlpha = clampedAlpha;
+    compCtx.drawImage(
+      layerCanvas,
+      rect.left * width,
+      rect.top * height,
+      rect.width * width,
+      rect.height * height
+    );
+  }
+  compCtx.globalAlpha = 1;
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    compCanvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Browser failed to encode exported image."))),
+      options.format,
+      options.format === "image/png" ? undefined : clampedQuality
+    );
+  });
+  triggerBlobDownload(blob, options);
 }
 
 async function encodeImageDataToBlob(

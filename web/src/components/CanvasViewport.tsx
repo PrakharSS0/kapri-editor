@@ -1,58 +1,352 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Maximize2, Upload, ZoomIn, ZoomOut } from "lucide-react";
 import { CropOverlay } from "./CropOverlay";
-import type { RenderedPreviewImage } from "../hooks/usePhotoEditor";
 import type { CropParamsData } from "../types/crop";
-import type { ImageMetadata } from "../types/editor";
+import {
+  DEFAULT_BACKGROUND_PLACEMENT,
+  computeBackgroundMargins,
+  computeLayerUncroppedRect,
+  computeLayerVisibleRect,
+  isDefaultPlacement,
+  snapTranslationToMargins,
+  type BackgroundMarginGuides,
+  type DocumentInfo,
+  type HorizontalSnapTarget,
+  type LayerPlacement,
+  type LayerState,
+  type NormalizedRect,
+  type VerticalSnapTarget,
+} from "../types/layers";
+
+const SNAP_THRESHOLD_PX = 10;
+const DRAG_MOVE_THRESHOLD_PX = 2;
+
+type LayerDragHandle = "move" | "nw" | "ne" | "sw" | "se";
+
+interface LayerDragSession {
+  layerId: string;
+  handle: LayerDragHandle;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  stageWidth: number;
+  stageHeight: number;
+  startPlacement: LayerPlacement;
+  startRect: NormalizedRect;
+  hasMoved: boolean;
+  margins: BackgroundMarginGuides | null;
+}
 
 interface CanvasViewportProps {
-  preview: RenderedPreviewImage;
-  metadata: ImageMetadata;
-  crop: CropParamsData;
+  documentInfo: DocumentInfo;
+  layers: LayerState[];
+  selectedLayerId: string | null;
+  isSingleLayerCroppedMode: boolean;
   lockedPixelRatio: number | null;
   showCropOverlay: boolean;
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
+  isAddingLayer: boolean;
+  onSelectLayer: (layerId: string) => void;
+  onUpdateLayerPlacement: (layerId: string, placement: LayerPlacement) => void;
   onChangeCropBox: (
     box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">
   ) => void;
-  onDropNewFile: (file: File) => void;
+  onDropOverlayFile: (file: File) => void;
+}
+
+function clamp(val: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, val));
 }
 
 export function CanvasViewport({
-  preview,
-  metadata,
-  crop,
+  documentInfo,
+  layers,
+  selectedLayerId,
+  isSingleLayerCroppedMode,
   lockedPixelRatio,
   showCropOverlay,
   isComparingOriginal,
   isLoadingImage,
+  isAddingLayer,
+  onSelectLayer,
+  onUpdateLayerPlacement,
   onChangeCropBox,
-  onDropNewFile,
+  onDropOverlayFile,
 }: CanvasViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageOverlayRef = useRef<HTMLDivElement | null>(null);
+  const layerCanvasCacheRef = useRef<
+    Map<string, { imageData: ImageData; canvas: HTMLCanvasElement }>
+  >(new Map());
+  const dragSessionRef = useRef<LayerDragSession | null>(null);
+
   const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
   const [isDragOverlay, setIsDragOverlay] = useState(false);
+  const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
+  const [activeMargins, setActiveMargins] = useState<{
+    guides: BackgroundMarginGuides;
+    snappedX: HorizontalSnapTarget;
+    snappedY: VerticalSnapTarget;
+  } | null>(null);
 
-  // Paint latest WASM preview ImageData onto the backing HTML5 Canvas
+  const singleCroppedOutput =
+    isSingleLayerCroppedMode && !showCropOverlay && !isComparingOriginal;
+
+  const canvasWidth =
+    singleCroppedOutput && layers[0]
+      ? layers[0].editedPreview.width
+      : documentInfo.previewWidth;
+  const canvasHeight =
+    singleCroppedOutput && layers[0]
+      ? layers[0].editedPreview.height
+      : documentInfo.previewHeight;
+
+  // Composite all visible layers bottom-to-top onto the backing HTML5 Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    if (canvas.width !== preview.width || canvas.height !== preview.height) {
-      canvas.width = preview.width;
-      canvas.height = preview.height;
+    if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
     }
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.putImageData(preview.imageData, 0, 0);
-  }, [preview]);
 
-  // Reset zoom to fit when a different image is uploaded
+    const cache = layerCanvasCacheRef.current;
+    const activeIds = new Set(layers.map((l) => l.id));
+    for (const cachedId of cache.keys()) {
+      if (!activeIds.has(cachedId)) {
+        cache.delete(cachedId);
+      }
+    }
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    for (const layer of layers) {
+      if (!layer.visible) continue;
+
+      const src = isComparingOriginal
+        ? layer.originalPreview
+        : layer.editedPreview;
+      let entry = cache.get(layer.id);
+      if (!entry) {
+        entry = {
+          imageData: src.imageData,
+          canvas: document.createElement("canvas"),
+        };
+        cache.set(layer.id, entry);
+      }
+      if (
+        entry.canvas.width !== src.width ||
+        entry.canvas.height !== src.height
+      ) {
+        entry.canvas.width = src.width;
+        entry.canvas.height = src.height;
+        const offCtx = entry.canvas.getContext("2d");
+        offCtx?.putImageData(src.imageData, 0, 0);
+        entry.imageData = src.imageData;
+      } else if (entry.imageData !== src.imageData) {
+        const offCtx = entry.canvas.getContext("2d");
+        offCtx?.putImageData(src.imageData, 0, 0);
+        entry.imageData = src.imageData;
+      }
+
+      ctx.globalAlpha = isComparingOriginal ? 1 : clamp(layer.opacity, 0, 1);
+
+      if (singleCroppedOutput) {
+        ctx.drawImage(entry.canvas, 0, 0, canvas.width, canvas.height);
+      } else {
+        const useUncropped =
+          isComparingOriginal ||
+          (showCropOverlay && layer.id === selectedLayerId);
+        const rect = computeLayerVisibleRect(
+          layer,
+          documentInfo.fullWidth,
+          documentInfo.fullHeight,
+          useUncropped
+        );
+        ctx.drawImage(
+          entry.canvas,
+          rect.left * canvas.width,
+          rect.top * canvas.height,
+          rect.width * canvas.width,
+          rect.height * canvas.height
+        );
+      }
+    }
+    ctx.globalAlpha = 1;
+  }, [
+    canvasHeight,
+    canvasWidth,
+    documentInfo.fullHeight,
+    documentInfo.fullWidth,
+    isComparingOriginal,
+    layers,
+    selectedLayerId,
+    showCropOverlay,
+    singleCroppedOutput,
+  ]);
+
+  // Reset zoom to fit only when a brand-new base document is loaded
   useEffect(() => {
     setZoomScale("fit");
-  }, [metadata.fileName, metadata.fullWidth, metadata.fullHeight]);
+  }, [documentInfo.id]);
+
+  const beginLayerDrag = (
+    layer: LayerState,
+    rect: NormalizedRect,
+    handle: LayerDragHandle,
+    e: React.PointerEvent
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    onSelectLayer(layer.id);
+
+    const canvasEl = canvasRef.current;
+    const overlayEl = stageOverlayRef.current;
+    if (!canvasEl || !overlayEl) return;
+
+    const stageRect = canvasEl.getBoundingClientRect();
+    if (stageRect.width <= 0 || stageRect.height <= 0) return;
+
+    let margins: BackgroundMarginGuides | null = null;
+    if (handle === "move") {
+      const bgLayer = layers.find((l) => l.isBackground);
+      const refFrame: NormalizedRect =
+        !layer.isBackground && bgLayer && bgLayer.visible && !singleCroppedOutput
+          ? computeLayerVisibleRect(
+              bgLayer,
+              documentInfo.fullWidth,
+              documentInfo.fullHeight,
+              false
+            )
+          : { left: 0, top: 0, width: 1, height: 1 };
+      margins = computeBackgroundMargins(
+        refFrame,
+        documentInfo.fullWidth,
+        documentInfo.fullHeight
+      );
+    }
+
+    overlayEl.setPointerCapture(e.pointerId);
+    setDraggingLayerId(layer.id);
+    dragSessionRef.current = {
+      layerId: layer.id,
+      handle,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      stageWidth: stageRect.width,
+      stageHeight: stageRect.height,
+      startPlacement: { ...layer.placement },
+      startRect: { ...rect },
+      hasMoved: false,
+      margins,
+    };
+  };
+
+  const handleLayerPointerMove = (e: React.PointerEvent) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+
+    const rawDx = (e.clientX - session.startClientX) / session.stageWidth;
+    const rawDy = (e.clientY - session.startClientY) / session.stageHeight;
+
+    if (session.handle === "move") {
+      if (!session.hasMoved) {
+        if (
+          Math.hypot(
+            e.clientX - session.startClientX,
+            e.clientY - session.startClientY
+          ) < DRAG_MOVE_THRESHOLD_PX
+        ) {
+          return;
+        }
+        session.hasMoved = true;
+      }
+
+      let appliedDx = rawDx;
+      let appliedDy = rawDy;
+
+      if (session.margins) {
+        const threshX = SNAP_THRESHOLD_PX / session.stageWidth;
+        const threshY = SNAP_THRESHOLD_PX / session.stageHeight;
+        const snap = snapTranslationToMargins(
+          session.startRect,
+          rawDx,
+          rawDy,
+          session.margins,
+          threshX,
+          threshY
+        );
+        appliedDx = snap.snappedDx;
+        appliedDy = snap.snappedDy;
+        setActiveMargins({
+          guides: session.margins,
+          snappedX: snap.snappedX,
+          snappedY: snap.snappedY,
+        });
+      }
+
+      onUpdateLayerPlacement(session.layerId, {
+        ...session.startPlacement,
+        centerX: clamp(session.startPlacement.centerX + appliedDx, -1.5, 2.5),
+        centerY: clamp(session.startPlacement.centerY + appliedDy, -1.5, 2.5),
+      });
+      return;
+    }
+
+    const { startRect, startPlacement, handle } = session;
+    const eastAligned = handle.includes("e");
+    const southAligned = handle.includes("s");
+
+    const anchorX = eastAligned
+      ? startRect.left
+      : startRect.left + startRect.width;
+    const anchorY = southAligned
+      ? startRect.top
+      : startRect.top + startRect.height;
+
+    const safeW = Math.max(startRect.width, 1e-4);
+    const safeH = Math.max(startRect.height, 1e-4);
+
+    const proposedW = startRect.width + (eastAligned ? rawDx : -rawDx);
+    const proposedH = startRect.height + (southAligned ? rawDy : -rawDy);
+    const rawScaleFactor = (proposedW / safeW + proposedH / safeH) * 0.5;
+
+    const minScaleForSize =
+      startPlacement.scale * Math.max(0.03 / safeW, 0.03 / safeH);
+    const minScale = Math.min(
+      startPlacement.scale,
+      Math.max(0.05, minScaleForSize)
+    );
+    const nextScale = clamp(startPlacement.scale * rawScaleFactor, minScale, 5.0);
+    const appliedFactor = nextScale / startPlacement.scale;
+
+    onUpdateLayerPlacement(session.layerId, {
+      centerX: anchorX + (startPlacement.centerX - anchorX) * appliedFactor,
+      centerY: anchorY + (startPlacement.centerY - anchorY) * appliedFactor,
+      scale: nextScale,
+    });
+  };
+
+  const endLayerDrag = (e: React.PointerEvent) => {
+    const session = dragSessionRef.current;
+    if (session && session.pointerId === e.pointerId) {
+      dragSessionRef.current = null;
+      setDraggingLayerId(null);
+      setActiveMargins(null);
+      if (stageOverlayRef.current?.hasPointerCapture(e.pointerId)) {
+        stageOverlayRef.current.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -74,7 +368,7 @@ export function CanvasViewport({
     setIsDragOverlay(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      onDropNewFile(file);
+      onDropOverlayFile(file);
     }
   };
 
@@ -84,6 +378,17 @@ export function CanvasViewport({
       return Math.min(3, Math.max(0.25, Number((current + delta).toFixed(2))));
     });
   };
+
+  const selectedLayer =
+    layers.find((l) => l.id === selectedLayerId) ?? layers[0] ?? null;
+  const cropHostRect =
+    showCropOverlay && selectedLayer
+      ? computeLayerUncroppedRect(
+          selectedLayer,
+          documentInfo.fullWidth,
+          documentInfo.fullHeight
+        )
+      : null;
 
   return (
     <div
@@ -116,22 +421,184 @@ export function CanvasViewport({
                     height: "auto",
                   }
                 : {
-                    width: `${Math.round(preview.width * zoomScale)}px`,
-                    height: `${Math.round(preview.height * zoomScale)}px`,
+                    width: `${Math.round(canvasWidth * zoomScale)}px`,
+                    height: `${Math.round(canvasHeight * zoomScale)}px`,
                   }
             }
             className="block"
           />
 
-          {/* Interactive Rule-of-Thirds Crop Box Overlay */}
-          {showCropOverlay && (
-            <CropOverlay
-              crop={crop}
-              lockedPixelRatio={lockedPixelRatio}
-              fullWidth={metadata.fullWidth}
-              fullHeight={metadata.fullHeight}
-              onChangeCropBox={onChangeCropBox}
-            />
+          {/* Interactive Layer Bounding Boxes (Select + Click & Drag Translation + Corner Resize) */}
+          {!showCropOverlay && !isComparingOriginal && (
+            <div
+              ref={stageOverlayRef}
+              onPointerMove={handleLayerPointerMove}
+              onPointerUp={endLayerDrag}
+              onPointerCancel={endLayerDrag}
+              className="absolute inset-0 z-10 select-none touch-none"
+            >
+              {layers.map((layer, idx) => {
+                if (!layer.visible) return null;
+
+                const isSelected = layer.id === selectedLayer?.id;
+                const isDragging = draggingLayerId === layer.id;
+                const rect: NormalizedRect = singleCroppedOutput
+                  ? { left: 0, top: 0, width: 1, height: 1 }
+                  : computeLayerVisibleRect(
+                      layer,
+                      documentInfo.fullWidth,
+                      documentInfo.fullHeight,
+                      false
+                    );
+
+                const showSubtleBgBox =
+                  layer.isBackground &&
+                  isSelected &&
+                  (layers.length > 1 ||
+                    !isDefaultPlacement(
+                      layer.placement,
+                      DEFAULT_BACKGROUND_PLACEMENT
+                    ));
+
+                const boxBorderClass = !layer.isBackground
+                  ? isSelected
+                    ? "ring-2 ring-amber-400 shadow-[0_0_0_1px_rgba(0,0,0,0.75)]"
+                    : "ring-1 ring-white/55 shadow-[0_0_0_1px_rgba(0,0,0,0.55)] hover:ring-amber-300/85"
+                  : showSubtleBgBox
+                    ? "ring-1 ring-amber-400/75"
+                    : "ring-0 hover:ring-1 hover:ring-zinc-400/40";
+
+                const showHandles = !layer.isBackground && isSelected;
+
+                return (
+                  <div
+                    key={layer.id}
+                    data-layer-id={layer.id}
+                    onPointerDown={(e) => beginLayerDrag(layer, rect, "move", e)}
+                    style={{
+                      left: `${rect.left * 100}%`,
+                      top: `${rect.top * 100}%`,
+                      width: `${rect.width * 100}%`,
+                      height: `${rect.height * 100}%`,
+                      zIndex: idx + 1,
+                    }}
+                    className={`absolute transition-shadow ${boxBorderClass} ${
+                      isDragging ? "cursor-grabbing" : "cursor-grab"
+                    }`}
+                  >
+                    {showHandles && (
+                      <>
+                        {/* Floating Selected Overlay Badge */}
+                        <div className="pointer-events-none absolute -top-5 left-0 max-w-full truncate px-1.5 py-0.5 rounded bg-amber-500 text-zinc-950 text-[10px] font-semibold leading-none shadow">
+                          {layer.name}
+                        </div>
+
+                        {/* 4 Corner Proportional Resize Handles */}
+                        <div
+                          onPointerDown={(e) =>
+                            beginLayerDrag(layer, rect, "nw", e)
+                          }
+                          className="absolute -left-1.5 -top-1.5 w-3 h-3 rounded-xs bg-amber-400 border border-zinc-950 shadow cursor-nwse-resize"
+                        />
+                        <div
+                          onPointerDown={(e) =>
+                            beginLayerDrag(layer, rect, "ne", e)
+                          }
+                          className="absolute -right-1.5 -top-1.5 w-3 h-3 rounded-xs bg-amber-400 border border-zinc-950 shadow cursor-nesw-resize"
+                        />
+                        <div
+                          onPointerDown={(e) =>
+                            beginLayerDrag(layer, rect, "sw", e)
+                          }
+                          className="absolute -left-1.5 -bottom-1.5 w-3 h-3 rounded-xs bg-amber-400 border border-zinc-950 shadow cursor-nesw-resize"
+                        />
+                        <div
+                          onPointerDown={(e) =>
+                            beginLayerDrag(layer, rect, "se", e)
+                          }
+                          className="absolute -right-1.5 -bottom-1.5 w-3 h-3 rounded-xs bg-amber-400 border border-zinc-950 shadow cursor-nwse-resize"
+                        />
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Magnetic Background Margin Guides (visible ONLY while actively translating with mouse) */}
+          {activeMargins && !showCropOverlay && !isComparingOriginal && (
+            <div className="pointer-events-none absolute inset-0 z-30">
+              {(
+                [
+                  { key: "left", x: activeMargins.guides.leftMarginX },
+                  { key: "center", x: activeMargins.guides.centerX },
+                  { key: "right", x: activeMargins.guides.rightMarginX },
+                ] as const
+              ).map(({ key, x }) => {
+                const isSnapped = activeMargins.snappedX === key;
+                return (
+                  <div
+                    key={`v-${key}`}
+                    style={{
+                      left: `${x * 100}%`,
+                      top: `${activeMargins.guides.frame.top * 100}%`,
+                      height: `${activeMargins.guides.frame.height * 100}%`,
+                    }}
+                    className={`absolute -translate-x-1/2 ${
+                      isSnapped
+                        ? "w-[1.5px] bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+                        : "w-0 border-l border-dashed border-sky-300/45"
+                    }`}
+                  />
+                );
+              })}
+              {(
+                [
+                  { key: "top", y: activeMargins.guides.topMarginY },
+                  { key: "center", y: activeMargins.guides.centerY },
+                  { key: "bottom", y: activeMargins.guides.bottomMarginY },
+                ] as const
+              ).map(({ key, y }) => {
+                const isSnapped = activeMargins.snappedY === key;
+                return (
+                  <div
+                    key={`h-${key}`}
+                    style={{
+                      top: `${y * 100}%`,
+                      left: `${activeMargins.guides.frame.left * 100}%`,
+                      width: `${activeMargins.guides.frame.width * 100}%`,
+                    }}
+                    className={`absolute -translate-y-1/2 ${
+                      isSnapped
+                        ? "h-[1.5px] bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+                        : "h-0 border-t border-dashed border-sky-300/45"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {/* Interactive Rule-of-Thirds Crop Box Overlay scoped to Selected Layer */}
+          {showCropOverlay && selectedLayer && cropHostRect && (
+            <div
+              className="absolute z-20"
+              style={{
+                left: `${cropHostRect.left * 100}%`,
+                top: `${cropHostRect.top * 100}%`,
+                width: `${cropHostRect.width * 100}%`,
+                height: `${cropHostRect.height * 100}%`,
+              }}
+            >
+              <CropOverlay
+                crop={selectedLayer.cropParams}
+                lockedPixelRatio={lockedPixelRatio}
+                fullWidth={selectedLayer.metadata.fullWidth}
+                fullHeight={selectedLayer.metadata.fullHeight}
+                onChangeCropBox={onChangeCropBox}
+              />
+            </div>
           )}
 
           {/* Before / After Compare Pill */}
@@ -191,26 +658,28 @@ export function CanvasViewport({
 
         <span className="mx-1.5 h-3.5 w-px bg-zinc-800" />
         <span className="px-1.5 text-[11px] font-mono text-zinc-500">
-          Preview {preview.width}×{preview.height}
+          Preview {canvasWidth}×{canvasHeight}
         </span>
       </div>
 
       {/* Loading Spinner Overlay */}
-      {isLoadingImage && (
+      {(isLoadingImage || isAddingLayer) && (
         <div className="absolute inset-0 bg-zinc-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-30">
           <Loader2 className="w-8 h-8 text-amber-400 animate-spin" />
           <span className="text-sm font-medium text-zinc-200">
-            Building Linear-RGB WASM Cache...
+            {isAddingLayer
+              ? "Adding overlay image layer..."
+              : "Building Linear-RGB WASM Cache..."}
           </span>
         </div>
       )}
 
-      {/* Drag & Drop Replacement Overlay */}
+      {/* Drag & Drop Overlay Image */}
       {isDragOverlay && (
         <div className="absolute inset-3 rounded-2xl border-2 border-dashed border-amber-400 bg-zinc-950/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 z-40 pointer-events-none">
           <Upload className="w-8 h-8 text-amber-400" />
           <span className="text-sm font-semibold text-zinc-100">
-            Drop image to replace active photo
+            Drop image to add as overlay layer
           </span>
         </div>
       )}

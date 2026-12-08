@@ -4,11 +4,18 @@ import init, {
   CropParams,
   EditParams,
   PhotoEditorEngine,
+  StylizeParams,
   TextureParams,
   type InitOutput,
 } from "../wasm/pkg/kapri_wasm.js";
 import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
 import type { CropParamsData } from "../types/crop";
+import {
+  colorSelectionToCode,
+  ditherModeToCode,
+  halftoneModeToCode,
+  type StylizeParamsData,
+} from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
@@ -21,7 +28,7 @@ const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let wasmInstance: InitOutput | null = null;
 let wasmInitPromise: Promise<InitOutput> | null = null;
-let engine: PhotoEditorEngine | null = null;
+const engines = new Map<string, PhotoEditorEngine>();
 
 function ensureWasmInitialized(): Promise<InitOutput> {
   if (wasmInstance) {
@@ -61,6 +68,20 @@ function buildWasmTextureParams(texture: TextureParamsData): TextureParams {
     texture.vignetteMidpoint,
     texture.vignetteFeather,
     texture.vignetteRoundness
+  );
+}
+
+function buildWasmStylizeParams(stylize: StylizeParamsData): StylizeParams {
+  return new StylizeParams(
+    ditherModeToCode(stylize.ditherMode),
+    colorSelectionToCode(stylize.colorSelection),
+    stylize.ditherMonochrome,
+    stylize.numColors,
+    stylize.ditherSpread,
+    stylize.pixelScale,
+    halftoneModeToCode(stylize.halftoneMode),
+    stylize.halftoneCellSize,
+    stylize.halftoneAngle
   );
 }
 
@@ -105,29 +126,38 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
     const wasm = await ensureWasmInitialized();
 
     switch (msg.type) {
-      case "INIT_IMAGE": {
+      case "INIT_LAYER": {
         const t0 = performance.now();
 
-        if (engine) {
-          engine.free();
-          engine = null;
+        if (msg.clearExisting) {
+          for (const eng of engines.values()) {
+            eng.free();
+          }
+          engines.clear();
+        } else {
+          const existing = engines.get(msg.layerId);
+          if (existing) {
+            existing.free();
+            engines.delete(msg.layerId);
+          }
         }
 
         const rgbaBytes = new Uint8Array(msg.rgbaBuffer);
-        engine = new PhotoEditorEngine(
+        const eng = new PhotoEditorEngine(
           rgbaBytes,
           msg.width,
           msg.height,
           msg.maxPreviewDim
         );
+        engines.set(msg.layerId, eng);
 
         const elapsed = performance.now() - t0;
         const initialFrame = copyFrameFromWasmMemory(
           wasm.memory,
-          engine.preview_rgba_ptr(),
-          engine.preview_rgba_len(),
-          engine.preview_out_width(),
-          engine.preview_out_height(),
+          eng.preview_rgba_ptr(),
+          eng.preview_rgba_len(),
+          eng.preview_out_width(),
+          eng.preview_out_height(),
           elapsed
         );
 
@@ -135,10 +165,11 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           {
             type: "IMAGE_READY",
             requestId: msg.requestId,
-            fullWidth: engine.full_width(),
-            fullHeight: engine.full_height(),
-            previewWidth: engine.preview_width(),
-            previewHeight: engine.preview_height(),
+            layerId: msg.layerId,
+            fullWidth: eng.full_width(),
+            fullHeight: eng.full_height(),
+            previewWidth: eng.preview_width(),
+            previewHeight: eng.preview_height(),
             initialFrame,
           },
           [initialFrame.buffer]
@@ -146,59 +177,77 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         return;
       }
 
+      case "REMOVE_LAYER": {
+        const existing = engines.get(msg.layerId);
+        if (existing) {
+          existing.free();
+          engines.delete(msg.layerId);
+        }
+        return;
+      }
+
       case "RENDER_PREVIEW": {
-        if (!engine) {
+        const eng = engines.get(msg.layerId);
+        if (!eng) {
           return;
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
         const wasmTexture = buildWasmTextureParams(msg.texture);
+        const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_preview(wasmEdit, wasmTexture, wasmCrop);
+          eng.render_preview(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
         } finally {
           wasmEdit.free();
           wasmTexture.free();
+          wasmStylize.free();
           wasmCrop.free();
         }
         const elapsed = performance.now() - t0;
 
         const frame = copyFrameFromWasmMemory(
           wasm.memory,
-          engine.preview_rgba_ptr(),
-          engine.preview_rgba_len(),
-          engine.preview_out_width(),
-          engine.preview_out_height(),
+          eng.preview_rgba_ptr(),
+          eng.preview_rgba_len(),
+          eng.preview_out_width(),
+          eng.preview_out_height(),
           elapsed
         );
 
-        postWorkerMessage({ type: "PREVIEW_FRAME", frame }, [frame.buffer]);
+        postWorkerMessage(
+          { type: "PREVIEW_FRAME", layerId: msg.layerId, frame },
+          [frame.buffer]
+        );
         return;
       }
 
       case "RENDER_FULL": {
-        if (!engine) {
-          throw new Error("No image is currently loaded in the WASM engine.");
+        const eng = engines.get(msg.layerId);
+        if (!eng) {
+          throw new Error(`Layer "${msg.layerId}" is not loaded in the WASM engine.`);
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
         const wasmTexture = buildWasmTextureParams(msg.texture);
+        const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_full(wasmEdit, wasmTexture, wasmCrop);
+          eng.render_full(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
         } finally {
           wasmEdit.free();
           wasmTexture.free();
+          wasmStylize.free();
           wasmCrop.free();
         }
         const elapsed = performance.now() - t0;
 
         const frame = copyFrameFromWasmMemory(
           wasm.memory,
-          engine.full_rgba_ptr(),
-          engine.full_rgba_len(),
-          engine.full_out_width(),
-          engine.full_out_height(),
+          eng.full_rgba_ptr(),
+          eng.full_rgba_len(),
+          eng.full_out_width(),
+          eng.full_out_height(),
           elapsed
         );
 
@@ -206,6 +255,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           {
             type: "FULL_FRAME",
             requestId: msg.requestId,
+            layerId: msg.layerId,
             frame,
           },
           [frame.buffer]

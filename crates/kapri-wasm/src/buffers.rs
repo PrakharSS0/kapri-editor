@@ -1,6 +1,7 @@
 use crate::effects::{
     color::apply_invert_u8,
     crop::{apply_geometric_transform, CropParams},
+    stylize::{apply_stylize_pipeline, StylizeParams, StylizeScratch},
     texture::{apply_texture_pipeline, TextureParams, TextureScratch},
     tone::{apply_basic_adjustments, EditParams},
 };
@@ -22,8 +23,11 @@ pub struct ResolutionBuffers {
     pub rgba_out: Image<u8, 4>,
     /// Stored only when the source image contains translucent pixels (alpha < 255).
     alpha_src: Option<Image<f32, 1>>,
+    /// Lazily allocated solid-1.0 alpha mask used when an opaque image undergoes affine motion.
+    opaque_alpha_src: Option<Image<f32, 1>>,
     alpha_work: Option<Image<f32, 1>>,
     texture_scratch: TextureScratch,
+    stylize_scratch: StylizeScratch,
 }
 
 impl ResolutionBuffers {
@@ -73,8 +77,10 @@ impl ResolutionBuffers {
             rgb8_work: rgb8,
             rgba_out,
             alpha_src,
+            opaque_alpha_src: None,
             alpha_work: None,
             texture_scratch: TextureScratch::new(),
+            stylize_scratch: StylizeScratch::new(),
         })
     }
 
@@ -83,6 +89,7 @@ impl ResolutionBuffers {
         &mut self,
         out_size: ImageSize,
         needs_geo_scratch: bool,
+        needs_alpha_work: bool,
     ) -> Result<(), ImageError> {
         if self.linear_work.size() != out_size {
             self.linear_work = Image::<f32, 3>::from_size_val(out_size, 0.0)?;
@@ -99,26 +106,27 @@ impl ResolutionBuffers {
             if alloc_geo {
                 self.geo_linear = Some(Image::<f32, 3>::from_size_val(out_size, 0.0)?);
             }
+        }
 
-            if self.alpha_src.is_some() {
-                let alloc_alpha = match self.alpha_work {
-                    Some(ref buf) => buf.size() != out_size,
-                    None => true,
-                };
-                if alloc_alpha {
-                    self.alpha_work = Some(Image::<f32, 1>::from_size_val(out_size, 1.0)?);
-                }
+        if needs_alpha_work {
+            let alloc_alpha = match self.alpha_work {
+                Some(ref buf) => buf.size() != out_size,
+                None => true,
+            };
+            if alloc_alpha {
+                self.alpha_work = Some(Image::<f32, 1>::from_size_val(out_size, 0.0)?);
             }
         }
 
         Ok(())
     }
 
-    /// Execute Geometric (Crop / Rotate / Translate) + Linear-RGB Tone/Color + Texture + sRGB/Invert pass.
+    /// Execute Geometric (Crop / Rotate / Translate) + Linear-RGB Tone/Color + Texture + Stylize/sRGB/Invert pass.
     pub fn render_pipeline(
         &mut self,
         edit_params: EditParams,
         texture_params: TextureParams,
+        stylize_params: StylizeParams,
         crop_params: CropParams,
         res_scale: f32,
     ) -> Result<(), ImageError> {
@@ -126,16 +134,31 @@ impl ResolutionBuffers {
         let rect = crop.resolve_pixel_rect(self.linear_src.size());
         let out_size = rect.size();
         let has_geo = !crop.is_neutral();
+        let needs_alpha_warp = has_geo && (self.alpha_src.is_some() || crop.has_affine_motion());
 
-        self.ensure_output_size(out_size, has_geo)?;
+        self.ensure_output_size(out_size, has_geo, needs_alpha_warp)?;
 
         if has_geo {
             if let Some(ref mut geo_buf) = self.geo_linear {
                 apply_geometric_transform(&self.linear_src, geo_buf, crop)?;
                 apply_basic_adjustments(geo_buf, &mut self.linear_work, edit_params)?;
             }
-            if let (Some(a_src), Some(a_dst)) = (&self.alpha_src, &mut self.alpha_work) {
-                apply_geometric_transform(a_src, a_dst, crop)?;
+            if needs_alpha_warp {
+                if let Some(ref a_src) = self.alpha_src {
+                    if let Some(ref mut a_dst) = self.alpha_work {
+                        apply_geometric_transform(a_src, a_dst, crop)?;
+                    }
+                } else {
+                    if self.opaque_alpha_src.is_none() {
+                        self.opaque_alpha_src =
+                            Some(Image::<f32, 1>::from_size_val(self.linear_src.size(), 1.0)?);
+                    }
+                    if let (Some(ref a_src), Some(ref mut a_dst)) =
+                        (&self.opaque_alpha_src, &mut self.alpha_work)
+                    {
+                        apply_geometric_transform(a_src, a_dst, crop)?;
+                    }
+                }
             }
         } else {
             apply_basic_adjustments(&self.linear_src, &mut self.linear_work, edit_params)?;
@@ -148,16 +171,30 @@ impl ResolutionBuffers {
             res_scale,
         );
 
-        self.finalize_to_rgba8(edit_params.invert, has_geo)
+        self.finalize_to_rgba8(
+            stylize_params,
+            res_scale,
+            edit_params.invert,
+            needs_alpha_warp,
+        )
     }
 
-    /// Encode `linear_work` back to gamma-corrected `RGBA8` inside `rgba_out`.
+    /// Encode `linear_work` back to gamma-corrected `RGBA8` inside `rgba_out` (with optional Stylize & Invert).
     fn finalize_to_rgba8(
         &mut self,
+        stylize_params: StylizeParams,
+        res_scale: f32,
         invert: bool,
         used_transformed_alpha: bool,
     ) -> Result<(), ImageError> {
         rgb_from_linear_rgb(&self.linear_work, &mut self.srgb_work)?;
+
+        apply_stylize_pipeline(
+            &mut self.srgb_work,
+            stylize_params,
+            &mut self.stylize_scratch,
+            res_scale,
+        )?;
 
         for (&val_f32, out_u8) in self
             .srgb_work

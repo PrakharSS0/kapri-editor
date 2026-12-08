@@ -1,4 +1,5 @@
 import type { CropParamsData } from "../types/crop";
+import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
@@ -8,6 +9,7 @@ import type {
 } from "../types/editor";
 
 export interface LoadedEngineInfo {
+  layerId: string;
   fullWidth: number;
   fullHeight: number;
   previewWidth: number;
@@ -23,6 +25,7 @@ interface PendingRpc<T> {
 interface PreviewJob {
   params: EditParamsData;
   texture: TextureParamsData;
+  stylize: StylizeParamsData;
   crop: CropParamsData;
 }
 
@@ -36,16 +39,16 @@ export class EditorClient {
   private worker: Worker;
   private nextRequestId = 1;
   private isPreviewBusy = false;
-  private pendingPreviewJob: PreviewJob | null = null;
+  private pendingPreviewJobs = new Map<string, PreviewJob>();
 
   private pendingLoads = new Map<number, PendingRpc<LoadedEngineInfo>>();
   private pendingExports = new Map<number, PendingRpc<FramePayload>>();
 
-  private onPreviewFrame: (frame: FramePayload) => void;
+  private onPreviewFrame: (layerId: string, frame: FramePayload) => void;
   private onAsyncError: (message: string) => void;
 
   constructor(callbacks: {
-    onPreviewFrame: (frame: FramePayload) => void;
+    onPreviewFrame: (layerId: string, frame: FramePayload) => void;
     onError: (message: string) => void;
   }) {
     this.onPreviewFrame = callbacks.onPreviewFrame;
@@ -67,23 +70,31 @@ export class EditorClient {
   }
 
   /**
-   * Transfer decoded RGBA8 image bytes once into WASM dual-resolution Linear-RGB buffers.
+   * Transfer decoded RGBA8 image bytes once into a layer's WASM dual-resolution Linear-RGB buffers.
    */
-  public loadImage(
+  public loadLayer(
+    layerId: string,
     rgbaBuffer: ArrayBuffer,
     width: number,
     height: number,
-    maxPreviewDim = 1280
+    options?: { clearExisting?: boolean; maxPreviewDim?: number }
   ): Promise<LoadedEngineInfo> {
     const requestId = this.nextRequestId++;
-    this.pendingPreviewJob = null;
-    this.isPreviewBusy = false;
+    const clearExisting = options?.clearExisting ?? false;
+    const maxPreviewDim = options?.maxPreviewDim ?? 1280;
+
+    if (clearExisting) {
+      this.pendingPreviewJobs.clear();
+      this.isPreviewBusy = false;
+    }
 
     return new Promise<LoadedEngineInfo>((resolve, reject) => {
       this.pendingLoads.set(requestId, { resolve, reject });
       const msg: WorkerRequest = {
-        type: "INIT_IMAGE",
+        type: "INIT_LAYER",
         requestId,
+        layerId,
+        clearExisting,
         rgbaBuffer,
         width,
         height,
@@ -94,39 +105,58 @@ export class EditorClient {
   }
 
   /**
-   * Coalesced preview request: while the Worker is computing frame N, rapid slider moves
-   * overwrite `pendingPreviewJob` so frame N+1 renders only the latest state.
+   * Free WASM buffers associated with an overlay layer that was removed.
+   */
+  public removeLayer(layerId: string): void {
+    this.pendingPreviewJobs.delete(layerId);
+    const msg: WorkerRequest = {
+      type: "REMOVE_LAYER",
+      layerId,
+    };
+    this.worker.postMessage(msg);
+  }
+
+  /**
+   * Coalesced per-layer preview request: while the Worker is computing frame N, rapid slider moves
+   * overwrite that layer's entry in `pendingPreviewJobs` so frame N+1 renders only the latest state.
    */
   public requestPreview(
+    layerId: string,
     params: EditParamsData,
     texture: TextureParamsData,
+    stylize: StylizeParamsData,
     crop: CropParamsData
   ): void {
     if (this.isPreviewBusy) {
-      this.pendingPreviewJob = {
+      this.pendingPreviewJobs.set(layerId, {
         params: { ...params },
         texture: { ...texture },
+        stylize: { ...stylize },
         crop: { ...crop },
-      };
+      });
       return;
     }
 
     this.isPreviewBusy = true;
     const msg: WorkerRequest = {
       type: "RENDER_PREVIEW",
+      layerId,
       params: { ...params },
       texture: { ...texture },
+      stylize: { ...stylize },
       crop: { ...crop },
     };
     this.worker.postMessage(msg);
   }
 
   /**
-   * Run the geometric + Linear-RGB + Texture kernel on the full-resolution buffer for export.
+   * Run the geometric + Linear-RGB + Texture + Stylize kernel on a layer's full-resolution buffer for export.
    */
   public renderFullResolution(
+    layerId: string,
     params: EditParamsData,
     texture: TextureParamsData,
+    stylize: StylizeParamsData,
     crop: CropParamsData
   ): Promise<FramePayload> {
     const requestId = this.nextRequestId++;
@@ -135,8 +165,10 @@ export class EditorClient {
       const msg: WorkerRequest = {
         type: "RENDER_FULL",
         requestId,
+        layerId,
         params: { ...params },
         texture: { ...texture },
+        stylize: { ...stylize },
         crop: { ...crop },
       };
       this.worker.postMessage(msg);
@@ -162,6 +194,7 @@ export class EditorClient {
         if (rpc) {
           this.pendingLoads.delete(msg.requestId);
           rpc.resolve({
+            layerId: msg.layerId,
             fullWidth: msg.fullWidth,
             fullHeight: msg.fullHeight,
             previewWidth: msg.previewWidth,
@@ -174,12 +207,19 @@ export class EditorClient {
 
       case "PREVIEW_FRAME": {
         this.isPreviewBusy = false;
-        this.onPreviewFrame(msg.frame);
+        this.onPreviewFrame(msg.layerId, msg.frame);
 
-        if (this.pendingPreviewJob !== null) {
-          const next = this.pendingPreviewJob;
-          this.pendingPreviewJob = null;
-          this.requestPreview(next.params, next.texture, next.crop);
+        const nextEntry = this.pendingPreviewJobs.entries().next();
+        if (!nextEntry.done) {
+          const [nextLayerId, nextJob] = nextEntry.value;
+          this.pendingPreviewJobs.delete(nextLayerId);
+          this.requestPreview(
+            nextLayerId,
+            nextJob.params,
+            nextJob.texture,
+            nextJob.stylize,
+            nextJob.crop
+          );
         }
         return;
       }

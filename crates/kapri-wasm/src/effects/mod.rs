@@ -5,11 +5,17 @@
 //! - [`color`]: Skin-aware Vibrance, uniform Saturation, and 8-bit sRGB Invert.
 //! - [`crop`]: Free & preset Cropping, central Rotation, and X/Y/Z Translation & Zoom.
 //! - [`clarity`], [`sharpen`], [`vignette`], [`texture`]: Local midtone Clarity, Unsharp Mask, and Vignette.
+//! - [`dither`], [`halftone`], [`palette`], [`pixelate`], [`stylize`]: sRGB Dithering, Color Selection, Pixelation & Print Halftone.
 
 pub mod clarity;
 pub mod color;
 pub mod crop;
+pub mod dither;
+pub mod halftone;
+pub mod palette;
+pub mod pixelate;
 pub mod sharpen;
+pub mod stylize;
 pub mod texture;
 pub mod tone;
 pub mod vignette;

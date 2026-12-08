@@ -1,7 +1,8 @@
 import type { CropParamsData } from "./crop";
+import type { StylizeParamsData } from "./stylize";
 import type { TextureParamsData } from "./texture";
 
-export type InspectorTab = "adjustments" | "crop";
+export type InspectorTab = "adjustments" | "effects" | "crop";
 
 export interface EditParamsData {
   /** Midtone-weighted linear brightness offset in [-0.15, 0.15] (0.0 = neutral) */
@@ -79,24 +80,34 @@ export interface ExportOptions {
 
 export type WorkerRequest =
   | {
-      type: "INIT_IMAGE";
+      type: "INIT_LAYER";
       requestId: number;
+      layerId: string;
+      clearExisting: boolean;
       rgbaBuffer: ArrayBuffer;
       width: number;
       height: number;
       maxPreviewDim: number;
     }
   | {
+      type: "REMOVE_LAYER";
+      layerId: string;
+    }
+  | {
       type: "RENDER_PREVIEW";
+      layerId: string;
       params: EditParamsData;
       texture: TextureParamsData;
+      stylize: StylizeParamsData;
       crop: CropParamsData;
     }
   | {
       type: "RENDER_FULL";
       requestId: number;
+      layerId: string;
       params: EditParamsData;
       texture: TextureParamsData;
+      stylize: StylizeParamsData;
       crop: CropParamsData;
     };
 
@@ -104,6 +115,7 @@ export type WorkerResponse =
   | {
       type: "IMAGE_READY";
       requestId: number;
+      layerId: string;
       fullWidth: number;
       fullHeight: number;
       previewWidth: number;
@@ -112,11 +124,13 @@ export type WorkerResponse =
     }
   | {
       type: "PREVIEW_FRAME";
+      layerId: string;
       frame: FramePayload;
     }
   | {
       type: "FULL_FRAME";
       requestId: number;
+      layerId: string;
       frame: FramePayload;
     }
   | {

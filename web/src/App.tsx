@@ -4,6 +4,7 @@ import { CanvasViewport } from "./components/CanvasViewport";
 import { DropZone } from "./components/DropZone";
 import { ExportDialog } from "./components/ExportDialog";
 import { InspectorSidebar } from "./components/InspectorSidebar";
+import { LayersSidebar } from "./components/LayersSidebar";
 import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
 
@@ -11,8 +12,14 @@ export function App() {
   const {
     activeTab,
     setActiveTab,
+    documentInfo,
+    layers,
+    selectedLayer,
+    selectedLayerId,
+    isSingleLayerCroppedMode,
     params,
     textureParams,
+    stylizeParams,
     cropParams,
     cropPreset,
     customAspectLabel,
@@ -20,14 +27,17 @@ export function App() {
     previewCroppedInCropTab,
     setPreviewCroppedInCropTab,
     hasToneOrColorEdits,
+    hasStylizeEdits,
     hasCropOrTransformEdits,
     hasEdits,
-    metadata,
-    croppedFullDimensions,
-    activePreview,
+    selectedLayerHasResettableState,
+    hasVisibleLayers,
+    selectedLayerCroppedDimensions,
+    exportDimensions,
     showInteractiveCropOverlay,
     lastRenderMs,
     isLoadingImage,
+    isAddingLayer,
     isExporting,
     isComparingOriginal,
     errorMessage,
@@ -35,12 +45,24 @@ export function App() {
     setIsComparingOriginal,
     dismissError,
     uploadImage,
+    addOverlayImage,
     loadSamplePhoto,
+    selectLayer,
+    toggleLayerVisibility,
+    moveLayerUp,
+    moveLayerDown,
+    removeLayer,
+    updateLayerPlacement,
+    resetLayerPlacement,
+    updateLayerOpacity,
     updateParam,
     resetParam,
     updateTextureParam,
     resetTextureParam,
     resetToneAndColorParams,
+    updateStylizeParam,
+    resetStylizeParam,
+    resetStylizeParams,
     updateCropBox,
     selectCropPreset,
     applyCustomCropRatio,
@@ -57,10 +79,13 @@ export function App() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+      ) {
         return;
       }
-      if (e.key === "\\" && metadata && hasEdits) {
+      if (e.key === "\\" && documentInfo && hasEdits) {
         setIsComparingOriginal(true);
       }
     };
@@ -83,18 +108,23 @@ export function App() {
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleWindowBlur);
     };
-  }, [metadata, hasEdits, setIsComparingOriginal]);
+  }, [documentInfo, hasEdits, setIsComparingOriginal]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
       <TopBar
-        metadata={metadata}
+        metadata={documentInfo}
+        layerCount={layers.length}
         lastRenderMs={lastRenderMs}
         hasEdits={hasEdits}
+        hasResettableLayerState={selectedLayerHasResettableState}
+        hasVisibleLayers={hasVisibleLayers}
         isComparingOriginal={isComparingOriginal}
         isLoadingImage={isLoadingImage}
+        isAddingLayer={isAddingLayer}
         isExporting={isExporting}
         onSelectFile={uploadImage}
+        onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
         onOpenExport={() => setIsExportDialogOpen(true)}
@@ -121,31 +151,55 @@ export function App() {
         </div>
       )}
 
-      {/* Main Editor Workspace */}
-      {metadata && activePreview && croppedFullDimensions ? (
+      {/* Main Editor Workspace: Left Layers | Center Canvas | Right Kapri Inspector */}
+      {documentInfo && selectedLayer && selectedLayerCroppedDimensions ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          <LayersSidebar
+            documentInfo={documentInfo}
+            layers={layers}
+            selectedLayerId={selectedLayerId}
+            disabled={isLoadingImage || isExporting}
+            isAddingLayer={isAddingLayer}
+            onAddOverlayImage={addOverlayImage}
+            onSelectLayer={selectLayer}
+            onToggleVisibility={toggleLayerVisibility}
+            onMoveLayerUp={moveLayerUp}
+            onMoveLayerDown={moveLayerDown}
+            onRemoveLayer={removeLayer}
+            onResetLayerPlacement={resetLayerPlacement}
+            onUpdateLayerOpacity={updateLayerOpacity}
+          />
           <CanvasViewport
-            preview={activePreview}
-            metadata={metadata}
-            crop={cropParams}
+            documentInfo={documentInfo}
+            layers={layers}
+            selectedLayerId={selectedLayerId}
+            isSingleLayerCroppedMode={isSingleLayerCroppedMode}
             lockedPixelRatio={activePresetRatio}
             showCropOverlay={showInteractiveCropOverlay}
             isComparingOriginal={isComparingOriginal}
             isLoadingImage={isLoadingImage}
+            isAddingLayer={isAddingLayer}
+            onSelectLayer={selectLayer}
+            onUpdateLayerPlacement={updateLayerPlacement}
             onChangeCropBox={updateCropBox}
-            onDropNewFile={uploadImage}
+            onDropOverlayFile={addOverlayImage}
           />
           <InspectorSidebar
+            selectedLayerName={selectedLayer.name}
+            selectedLayerIsBackground={selectedLayer.isBackground}
+            selectedLayerVisible={selectedLayer.visible}
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             params={params}
             textureParams={textureParams}
+            stylizeParams={stylizeParams}
             cropParams={cropParams}
             cropPreset={cropPreset}
             customRatioLabel={customAspectLabel}
-            croppedDimensions={croppedFullDimensions}
+            croppedDimensions={selectedLayerCroppedDimensions}
             previewCroppedInCropTab={previewCroppedInCropTab}
             hasToneOrColorEdits={hasToneOrColorEdits}
+            hasStylizeEdits={hasStylizeEdits}
             hasCropOrTransformEdits={hasCropOrTransformEdits}
             disabled={isLoadingImage || isExporting}
             onChangeParam={updateParam}
@@ -153,6 +207,9 @@ export function App() {
             onChangeTextureParam={updateTextureParam}
             onResetTextureParam={resetTextureParam}
             onResetToneAndColor={resetToneAndColorParams}
+            onChangeStylizeParam={updateStylizeParam}
+            onResetStylizeParam={resetStylizeParam}
+            onResetStylize={resetStylizeParams}
             onSelectCropPreset={selectCropPreset}
             onApplyCustomRatio={applyCustomCropRatio}
             onSetPreviewCropped={setPreviewCroppedInCropTab}
@@ -172,11 +229,11 @@ export function App() {
       )}
 
       {/* Full-Resolution Export Modal */}
-      {metadata && croppedFullDimensions && (
+      {documentInfo && exportDimensions && (
         <ExportDialog
           isOpen={isExportDialogOpen}
           isExporting={isExporting}
-          exportDimensions={croppedFullDimensions}
+          exportDimensions={exportDimensions}
           defaultBaseName={defaultExportBaseName}
           onClose={() => setIsExportDialogOpen(false)}
           onConfirmExport={exportFullResolution}
