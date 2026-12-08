@@ -1,0 +1,22 @@
+[package]
+name = "kapri-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "Stateful Linear-RGB WebAssembly photo processing engine powered by kornia-rs"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kornia-tensor = "0.2"
+kornia-image = "0.2"
+kornia-imgproc = "0.2"
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Required by transitive rand/getrandom v0.4 inside kornia-imgproc on wasm32-unknown-unknown
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"

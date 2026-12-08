@@ -1,0 +1,174 @@
+#[cfg(target_arch = "wasm32")]
+use getrandom as _;
+
+pub mod buffers;
+pub mod effects;
+pub mod tone;
+
+use buffers::ResolutionBuffers;
+use kornia_image::{Image, ImageSize};
+use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
+use tone::apply_basic_adjustments;
+pub use tone::EditParams;
+use wasm_bindgen::prelude::*;
+
+/// Stateful dual-resolution photo processing engine backed by `kornia-rs`.
+///
+/// Holds both a downscaled `preview` buffer (for <4 ms interactive slider updates)
+/// and the `full` resolution buffer (for crisp lossless/high-res export) in WASM memory.
+#[wasm_bindgen]
+pub struct PhotoEditorEngine {
+    full: ResolutionBuffers,
+    preview: ResolutionBuffers,
+}
+
+#[wasm_bindgen]
+impl PhotoEditorEngine {
+    /// Initialize the engine once when an image is uploaded.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        rgba_bytes: &[u8],
+        width: usize,
+        height: usize,
+        max_preview_dim: usize,
+    ) -> Result<PhotoEditorEngine, JsError> {
+        if width == 0 || height == 0 {
+            return Err(JsError::new(
+                "Image width and height must be greater than zero.",
+            ));
+        }
+
+        let expected_len = width
+            .checked_mul(height)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| JsError::new("Image dimensions overflow buffer size calculation."))?;
+
+        if rgba_bytes.len() != expected_len {
+            return Err(JsError::new(&format!(
+                "Invalid RGBA buffer length: expected {} bytes for {}x{}, got {} bytes.",
+                expected_len,
+                width,
+                height,
+                rgba_bytes.len()
+            )));
+        }
+
+        let clamped_preview_max = max_preview_dim.max(64);
+        let full_size = ImageSize { width, height };
+        let full_rgba = Image::<u8, 4>::new(full_size, rgba_bytes.to_vec())?;
+
+        // Compute aspect-preserving preview dimensions
+        let max_edge = width.max(height);
+        let preview_buffers = if max_edge <= clamped_preview_max {
+            ResolutionBuffers::from_rgba8(&full_rgba)?
+        } else {
+            let scale = clamped_preview_max as f32 / max_edge as f32;
+            let prev_size = ImageSize {
+                width: ((width as f32 * scale).round() as usize).max(1),
+                height: ((height as f32 * scale).round() as usize).max(1),
+            };
+            let mut prev_rgba = Image::<u8, 4>::from_size_val(prev_size, 0)?;
+            resize_fast_u8(&full_rgba, &mut prev_rgba, InterpolationMode::Bilinear)?;
+            ResolutionBuffers::from_rgba8(&prev_rgba)?
+        };
+
+        let full_buffers = ResolutionBuffers::from_rgba8(&full_rgba)?;
+
+        Ok(Self {
+            full: full_buffers,
+            preview: preview_buffers,
+        })
+    }
+
+    pub fn full_width(&self) -> usize {
+        self.full.width()
+    }
+
+    pub fn full_height(&self) -> usize {
+        self.full.height()
+    }
+
+    pub fn preview_width(&self) -> usize {
+        self.preview.width()
+    }
+
+    pub fn preview_height(&self) -> usize {
+        self.preview.height()
+    }
+
+    /// Execute the fused Linear-RGB adjustment pass on the preview buffer.
+    pub fn render_preview(&mut self, params: &EditParams) -> Result<(), JsError> {
+        apply_basic_adjustments(
+            &self.preview.linear_src,
+            &mut self.preview.linear_work,
+            *params,
+        )?;
+        self.preview.finalize_to_rgba8()?;
+        Ok(())
+    }
+
+    /// Pointer to the preview `RGBA8` output slice inside WASM linear memory.
+    pub fn preview_rgba_ptr(&self) -> *const u8 {
+        self.preview.rgba_out.as_slice().as_ptr()
+    }
+
+    /// Byte length of the preview `RGBA8` output slice.
+    pub fn preview_rgba_len(&self) -> usize {
+        self.preview.rgba_out.as_slice().len()
+    }
+
+    /// Execute the fused Linear-RGB adjustment pass on the full-resolution buffer for export.
+    pub fn render_full(&mut self, params: &EditParams) -> Result<(), JsError> {
+        apply_basic_adjustments(&self.full.linear_src, &mut self.full.linear_work, *params)?;
+        self.full.finalize_to_rgba8()?;
+        Ok(())
+    }
+
+    /// Pointer to the full-resolution `RGBA8` output slice inside WASM linear memory.
+    pub fn full_rgba_ptr(&self) -> *const u8 {
+        self.full.rgba_out.as_slice().as_ptr()
+    }
+
+    /// Byte length of the full-resolution `RGBA8` output slice.
+    pub fn full_rgba_len(&self) -> usize {
+        self.full.rgba_out.as_slice().len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_downscales_preview_and_preserves_full_res_alpha() {
+        let width = 200;
+        let height = 100;
+        let mut rgba = vec![0u8; width * height * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = [120, 160, 200, 180]; // translucent pixel
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 100).expect("engine should initialize");
+        assert_eq!(engine.full_width(), 200);
+        assert_eq!(engine.full_height(), 100);
+        assert_eq!(engine.preview_width(), 100);
+        assert_eq!(engine.preview_height(), 50);
+
+        let params = EditParams::new(0.05, 0.5, 1.2, 0.1, -0.2);
+        engine
+            .render_preview(&params)
+            .expect("preview render should succeed");
+        engine
+            .render_full(&params)
+            .expect("full render should succeed");
+
+        assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
+        assert_eq!(engine.full_rgba_len(), 200 * 100 * 4);
+
+        // Verify alpha channel was preserved on full-res output
+        let full_slice =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        assert_eq!(full_slice[3], 180);
+    }
+}
