@@ -1,11 +1,13 @@
 /// <reference lib="webworker" />
 
 import init, {
+  CropParams,
   EditParams,
   PhotoEditorEngine,
   type InitOutput,
 } from "../wasm/pkg/kapri_wasm.js";
 import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
+import type { CropParamsData } from "../types/crop";
 import type {
   EditParamsData,
   FramePayload,
@@ -32,7 +34,7 @@ function ensureWasmInitialized(): Promise<InitOutput> {
   return wasmInitPromise;
 }
 
-function buildWasmParams(params: EditParamsData): EditParams {
+function buildWasmEditParams(params: EditParamsData): EditParams {
   return new EditParams(
     params.brightness,
     params.exposureEv,
@@ -41,6 +43,19 @@ function buildWasmParams(params: EditParamsData): EditParams {
     params.shadows,
     params.highlights,
     params.invert
+  );
+}
+
+function buildWasmCropParams(crop: CropParamsData): CropParams {
+  return new CropParams(
+    crop.cropX,
+    crop.cropY,
+    crop.cropW,
+    crop.cropH,
+    crop.rotationDeg,
+    crop.translateX,
+    crop.translateY,
+    crop.translateZ
   );
 }
 
@@ -93,8 +108,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           wasm.memory,
           engine.preview_rgba_ptr(),
           engine.preview_rgba_len(),
-          engine.preview_width(),
-          engine.preview_height(),
+          engine.preview_out_width(),
+          engine.preview_out_height(),
           elapsed
         );
 
@@ -118,11 +133,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           return;
         }
         const t0 = performance.now();
-        const wasmParams = buildWasmParams(msg.params);
+        const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_preview(wasmParams);
+          engine.render_preview(wasmEdit, wasmCrop);
         } finally {
-          wasmParams.free();
+          wasmEdit.free();
+          wasmCrop.free();
         }
         const elapsed = performance.now() - t0;
 
@@ -130,8 +147,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           wasm.memory,
           engine.preview_rgba_ptr(),
           engine.preview_rgba_len(),
-          engine.preview_width(),
-          engine.preview_height(),
+          engine.preview_out_width(),
+          engine.preview_out_height(),
           elapsed
         );
 
@@ -144,11 +161,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           throw new Error("No image is currently loaded in the WASM engine.");
         }
         const t0 = performance.now();
-        const wasmParams = buildWasmParams(msg.params);
+        const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_full(wasmParams);
+          engine.render_full(wasmEdit, wasmCrop);
         } finally {
-          wasmParams.free();
+          wasmEdit.free();
+          wasmCrop.free();
         }
         const elapsed = performance.now() - t0;
 
@@ -156,8 +175,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           wasm.memory,
           engine.full_rgba_ptr(),
           engine.full_rgba_len(),
-          engine.full_width(),
-          engine.full_height(),
+          engine.full_out_width(),
+          engine.full_out_height(),
           elapsed
         );
 

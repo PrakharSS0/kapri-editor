@@ -3,11 +3,22 @@ import { EditorClient } from "../engine/EditorClient";
 import { createSamplePhotoFile, decodeImageFile } from "../engine/decode";
 import { exportFullResFrame, stripFileExtension } from "../engine/export";
 import {
+  CROP_PRESETS,
+  NEUTRAL_CROP_PARAMS,
+  computeCenteredAspectCrop,
+  isNeutralCropParams,
+  resolvePixelCropDimensions,
+  type CropParamsData,
+  type CropPresetId,
+  type CropTransformKey,
+} from "../types/crop";
+import {
   NEUTRAL_EDIT_PARAMS,
   isNeutralParams,
   type EditParamsData,
   type ExportOptions,
   type ImageMetadata,
+  type InspectorTab,
 } from "../types/editor";
 
 export interface RenderedPreviewImage {
@@ -16,10 +27,51 @@ export interface RenderedPreviewImage {
   height: number;
 }
 
+/**
+ * When the user is actively framing in the Crop tab (`previewCropped === false`),
+ * render the full uncropped rotated/translated canvas so the interactive CropOverlay
+ * can display the dimmed outer regions cleanly.
+ */
+function buildEffectivePreviewCrop(
+  crop: CropParamsData,
+  tab: InspectorTab,
+  previewCropped: boolean
+): CropParamsData {
+  if (tab === "crop" && !previewCropped) {
+    return {
+      ...crop,
+      cropX: 0,
+      cropY: 0,
+      cropW: 1,
+      cropH: 1,
+    };
+  }
+  return crop;
+}
+
+function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
+  const eps = 1e-5;
+  return (
+    Math.abs(a.cropX - b.cropX) < eps &&
+    Math.abs(a.cropY - b.cropY) < eps &&
+    Math.abs(a.cropW - b.cropW) < eps &&
+    Math.abs(a.cropH - b.cropH) < eps &&
+    Math.abs(a.rotationDeg - b.rotationDeg) < eps &&
+    Math.abs(a.translateX - b.translateX) < eps &&
+    Math.abs(a.translateY - b.translateY) < eps &&
+    Math.abs(a.translateZ - b.translateZ) < eps
+  );
+}
+
 export function usePhotoEditor() {
   const clientRef = useRef<EditorClient | null>(null);
 
+  const [activeTab, setActiveTabState] = useState<InspectorTab>("adjustments");
   const [params, setParams] = useState<EditParamsData>({ ...NEUTRAL_EDIT_PARAMS });
+  const [cropParams, setCropParams] = useState<CropParamsData>({ ...NEUTRAL_CROP_PARAMS });
+  const [cropPreset, setCropPreset] = useState<CropPresetId>("free");
+  const [previewCroppedInCropTab, setPreviewCroppedState] = useState(false);
+
   const [metadata, setMetadata] = useState<ImageMetadata | null>(null);
   const [originalPreview, setOriginalPreview] = useState<RenderedPreviewImage | null>(null);
   const [editedPreview, setEditedPreview] = useState<RenderedPreviewImage | null>(null);
@@ -29,6 +81,39 @@ export function usePhotoEditor() {
   const [isExporting, setIsExporting] = useState(false);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Refs for synchronous access inside stable callbacks
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  const cropRef = useRef(cropParams);
+  cropRef.current = cropParams;
+  const tabRef = useRef(activeTab);
+  tabRef.current = activeTab;
+  const previewCroppedRef = useRef(previewCroppedInCropTab);
+  previewCroppedRef.current = previewCroppedInCropTab;
+  const lastDispatchedCropRef = useRef<CropParamsData>({ ...NEUTRAL_CROP_PARAMS });
+
+  const dispatchPreview = useCallback(
+    (
+      nextParams: EditParamsData,
+      nextCrop: CropParamsData,
+      nextTab: InspectorTab,
+      nextPreviewCropped: boolean,
+      force = false
+    ) => {
+      const effectiveCrop = buildEffectivePreviewCrop(
+        nextCrop,
+        nextTab,
+        nextPreviewCropped
+      );
+      if (!force && sameEffectiveCrop(effectiveCrop, lastDispatchedCropRef.current) && nextParams === paramsRef.current) {
+        return;
+      }
+      lastDispatchedCropRef.current = effectiveCrop;
+      clientRef.current?.requestPreview(nextParams, effectiveCrop);
+    },
+    []
+  );
 
   useEffect(() => {
     const client = new EditorClient({
@@ -70,7 +155,6 @@ export function usePhotoEditor() {
         1280
       );
 
-      // Retain an immutable copy of the unedited preview for 0 ms Before/After comparison
       const origPixels = new Uint8ClampedArray(info.initialFrame.buffer);
       const editedPixels = new Uint8ClampedArray(origPixels);
 
@@ -104,7 +188,14 @@ export function usePhotoEditor() {
         previewWidth: info.previewWidth,
         previewHeight: info.previewHeight,
       });
-      setParams({ ...NEUTRAL_EDIT_PARAMS });
+
+      const neutralEdit = { ...NEUTRAL_EDIT_PARAMS };
+      const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
+      setParams(neutralEdit);
+      setCropParams(neutralCrop);
+      setCropPreset("free");
+      setPreviewCroppedState(false);
+      lastDispatchedCropRef.current = neutralCrop;
       setLastRenderMs(info.initialFrame.renderMs);
       setIsComparingOriginal(false);
     } catch (err) {
@@ -130,30 +221,178 @@ export function usePhotoEditor() {
     }
   }, [uploadImage]);
 
-  const updateParam = useCallback(
-    <K extends keyof EditParamsData>(key: K, value: EditParamsData[K]) => {
-      setParams((prev) => {
-        const next = { ...prev, [key]: value };
-        clientRef.current?.requestPreview(next);
-        return next;
-      });
+  const setActiveTab = useCallback(
+    (nextTab: InspectorTab) => {
+      setActiveTabState(nextTab);
+      if (metadata) {
+        dispatchPreview(
+          paramsRef.current,
+          cropRef.current,
+          nextTab,
+          previewCroppedRef.current,
+          true
+        );
+      }
     },
-    []
+    [dispatchPreview, metadata]
   );
 
-  const resetParam = useCallback((key: keyof EditParamsData) => {
-    setParams((prev) => {
-      const next = { ...prev, [key]: NEUTRAL_EDIT_PARAMS[key] };
-      clientRef.current?.requestPreview(next);
-      return next;
-    });
-  }, []);
+  const setPreviewCroppedInCropTab = useCallback(
+    (enabled: boolean) => {
+      setPreviewCroppedState(enabled);
+      if (metadata) {
+        dispatchPreview(
+          paramsRef.current,
+          cropRef.current,
+          tabRef.current,
+          enabled,
+          true
+        );
+      }
+    },
+    [dispatchPreview, metadata]
+  );
 
-  const resetAllParams = useCallback(() => {
+  // Tone & Color adjustments
+  const updateParam = useCallback(
+    <K extends keyof EditParamsData>(key: K, value: EditParamsData[K]) => {
+      const next = { ...paramsRef.current, [key]: value };
+      setParams(next);
+      dispatchPreview(
+        next,
+        cropRef.current,
+        tabRef.current,
+        previewCroppedRef.current,
+        true
+      );
+    },
+    [dispatchPreview]
+  );
+
+  const resetParam = useCallback(
+    (key: keyof EditParamsData) => {
+      const next = { ...paramsRef.current, [key]: NEUTRAL_EDIT_PARAMS[key] };
+      setParams(next);
+      dispatchPreview(
+        next,
+        cropRef.current,
+        tabRef.current,
+        previewCroppedRef.current,
+        true
+      );
+    },
+    [dispatchPreview]
+  );
+
+  const resetToneAndColorParams = useCallback(() => {
     const neutral = { ...NEUTRAL_EDIT_PARAMS };
     setParams(neutral);
-    clientRef.current?.requestPreview(neutral);
-  }, []);
+    dispatchPreview(
+      neutral,
+      cropRef.current,
+      tabRef.current,
+      previewCroppedRef.current,
+      true
+    );
+  }, [dispatchPreview]);
+
+  // Crop, Central Rotation & Planar Translation
+  const updateCropBox = useCallback(
+    (box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">) => {
+      const next: CropParamsData = {
+        ...cropRef.current,
+        ...box,
+      };
+      setCropParams(next);
+      // Only re-renders WASM immediately if cropped preview is active; otherwise overlay updates in 0 ms
+      dispatchPreview(
+        paramsRef.current,
+        next,
+        tabRef.current,
+        previewCroppedRef.current,
+        false
+      );
+    },
+    [dispatchPreview]
+  );
+
+  const selectCropPreset = useCallback(
+    (presetId: CropPresetId) => {
+      setCropPreset(presetId);
+      const preset = CROP_PRESETS.find((p) => p.id === presetId);
+      if (!preset || preset.ratio === null || !metadata) {
+        return;
+      }
+
+      const fitted = computeCenteredAspectCrop(
+        preset.ratio,
+        metadata.fullWidth,
+        metadata.fullHeight
+      );
+      const next: CropParamsData = {
+        ...cropRef.current,
+        ...fitted,
+      };
+      setCropParams(next);
+      dispatchPreview(
+        paramsRef.current,
+        next,
+        tabRef.current,
+        previewCroppedRef.current,
+        false
+      );
+    },
+    [dispatchPreview, metadata]
+  );
+
+  const updateCropTransform = useCallback(
+    <K extends CropTransformKey>(
+      key: K,
+      value: CropParamsData[K]
+    ) => {
+      const next: CropParamsData = {
+        ...cropRef.current,
+        [key]: value,
+      };
+      setCropParams(next);
+      dispatchPreview(
+        paramsRef.current,
+        next,
+        tabRef.current,
+        previewCroppedRef.current,
+        true
+      );
+    },
+    [dispatchPreview]
+  );
+
+  const stepRotation90 = useCallback(
+    (deltaDeg: -90 | 90) => {
+      let nextAngle = cropRef.current.rotationDeg + deltaDeg;
+      if (nextAngle > 180) nextAngle -= 360;
+      if (nextAngle < -180) nextAngle += 360;
+      updateCropTransform("rotationDeg", Number(nextAngle.toFixed(2)));
+    },
+    [updateCropTransform]
+  );
+
+  const resetCropOnly = useCallback(() => {
+    const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
+    setCropParams(neutralCrop);
+    setCropPreset("free");
+    setPreviewCroppedState(false);
+    dispatchPreview(paramsRef.current, neutralCrop, tabRef.current, false, true);
+  }, [dispatchPreview]);
+
+  const resetAllParams = useCallback(() => {
+    const neutralEdit = { ...NEUTRAL_EDIT_PARAMS };
+    const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
+    setParams(neutralEdit);
+    setCropParams(neutralCrop);
+    setCropPreset("free");
+    setPreviewCroppedState(false);
+    dispatchPreview(neutralEdit, neutralCrop, tabRef.current, false, true);
+  }, [dispatchPreview]);
 
   const exportFullResolution = useCallback(
     async (options: ExportOptions) => {
@@ -163,7 +402,8 @@ export function usePhotoEditor() {
       setIsExporting(true);
       setErrorMessage(null);
       try {
-        const fullFrame = await client.renderFullResolution(params);
+        // Export ALWAYS applies the true crop box + rotation + translation at full sensor resolution
+        const fullFrame = await client.renderFullResolution(params, cropParams);
         await exportFullResFrame(fullFrame, options);
       } catch (err) {
         setErrorMessage(
@@ -174,7 +414,29 @@ export function usePhotoEditor() {
         setIsExporting(false);
       }
     },
-    [metadata, params]
+    [cropParams, metadata, params]
+  );
+
+  const hasToneOrColorEdits = !isNeutralParams(params);
+  const hasCropOrTransformEdits = !isNeutralCropParams(cropParams);
+  const hasEdits = hasToneOrColorEdits || hasCropOrTransformEdits;
+
+  const croppedFullDimensions = metadata
+    ? resolvePixelCropDimensions(cropParams, metadata.fullWidth, metadata.fullHeight)
+    : null;
+
+  const activePresetRatio =
+    CROP_PRESETS.find((p) => p.id === cropPreset)?.ratio ?? null;
+
+  const activePreview = isComparingOriginal ? originalPreview : editedPreview;
+  const showInteractiveCropOverlay = Boolean(
+    metadata &&
+      activePreview &&
+      activeTab === "crop" &&
+      !previewCroppedInCropTab &&
+      !isComparingOriginal &&
+      activePreview.width === metadata.previewWidth &&
+      activePreview.height === metadata.previewHeight
   );
 
   const defaultExportBaseName = metadata
@@ -182,10 +444,21 @@ export function usePhotoEditor() {
     : "kapri-edited";
 
   return {
+    activeTab,
+    setActiveTab,
     params,
-    hasEdits: !isNeutralParams(params),
+    cropParams,
+    cropPreset,
+    activePresetRatio,
+    previewCroppedInCropTab,
+    setPreviewCroppedInCropTab,
+    hasToneOrColorEdits,
+    hasCropOrTransformEdits,
+    hasEdits,
     metadata,
-    activePreview: isComparingOriginal ? originalPreview : editedPreview,
+    croppedFullDimensions,
+    activePreview,
+    showInteractiveCropOverlay,
     lastRenderMs,
     isLoadingImage,
     isExporting,
@@ -198,6 +471,12 @@ export function usePhotoEditor() {
     loadSamplePhoto,
     updateParam,
     resetParam,
+    resetToneAndColorParams,
+    updateCropBox,
+    selectCropPreset,
+    updateCropTransform,
+    stepRotation90,
+    resetCropOnly,
     resetAllParams,
     exportFullResolution,
   };

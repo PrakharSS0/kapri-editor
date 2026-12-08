@@ -1,18 +1,29 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
-import { AdjustmentsPanel } from "./components/AdjustmentsPanel";
 import { CanvasViewport } from "./components/CanvasViewport";
 import { DropZone } from "./components/DropZone";
 import { ExportDialog } from "./components/ExportDialog";
+import { InspectorSidebar } from "./components/InspectorSidebar";
 import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
 
 export function App() {
   const {
+    activeTab,
+    setActiveTab,
     params,
+    cropParams,
+    cropPreset,
+    activePresetRatio,
+    previewCroppedInCropTab,
+    setPreviewCroppedInCropTab,
+    hasToneOrColorEdits,
+    hasCropOrTransformEdits,
     hasEdits,
     metadata,
+    croppedFullDimensions,
     activePreview,
+    showInteractiveCropOverlay,
     lastRenderMs,
     isLoadingImage,
     isExporting,
@@ -25,6 +36,12 @@ export function App() {
     loadSamplePhoto,
     updateParam,
     resetParam,
+    resetToneAndColorParams,
+    updateCropBox,
+    selectCropPreset,
+    updateCropTransform,
+    stepRotation90,
+    resetCropOnly,
     resetAllParams,
     exportFullResolution,
   } = usePhotoEditor();
@@ -100,21 +117,38 @@ export function App() {
       )}
 
       {/* Main Editor Workspace */}
-      {metadata && activePreview ? (
+      {metadata && activePreview && croppedFullDimensions ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           <CanvasViewport
             preview={activePreview}
             metadata={metadata}
+            crop={cropParams}
+            lockedPixelRatio={activePresetRatio}
+            showCropOverlay={showInteractiveCropOverlay}
             isComparingOriginal={isComparingOriginal}
             isLoadingImage={isLoadingImage}
+            onChangeCropBox={updateCropBox}
             onDropNewFile={uploadImage}
           />
-          <AdjustmentsPanel
+          <InspectorSidebar
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
             params={params}
+            cropParams={cropParams}
+            cropPreset={cropPreset}
+            croppedDimensions={croppedFullDimensions}
+            previewCroppedInCropTab={previewCroppedInCropTab}
+            hasToneOrColorEdits={hasToneOrColorEdits}
+            hasCropOrTransformEdits={hasCropOrTransformEdits}
             disabled={isLoadingImage || isExporting}
-            onChange={updateParam}
+            onChangeParam={updateParam}
             onResetParam={resetParam}
-            onResetAll={resetAllParams}
+            onResetToneAndColor={resetToneAndColorParams}
+            onSelectCropPreset={selectCropPreset}
+            onSetPreviewCropped={setPreviewCroppedInCropTab}
+            onChangeCropTransform={updateCropTransform}
+            onStepRotation90={stepRotation90}
+            onResetCrop={resetCropOnly}
           />
         </main>
       ) : (
@@ -128,11 +162,11 @@ export function App() {
       )}
 
       {/* Full-Resolution Export Modal */}
-      {metadata && (
+      {metadata && croppedFullDimensions && (
         <ExportDialog
           isOpen={isExportDialogOpen}
           isExporting={isExporting}
-          metadata={metadata}
+          exportDimensions={croppedFullDimensions}
           defaultBaseName={defaultExportBaseName}
           onClose={() => setIsExportDialogOpen(false)}
           onConfirmExport={exportFullResolution}

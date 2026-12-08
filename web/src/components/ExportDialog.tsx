@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Download, FileImage, Loader2, X } from "lucide-react";
 import { buildExportFileName } from "../engine/export";
-import type { ExportFormat, ExportOptions, ImageMetadata } from "../types/editor";
+import type { ExportFormat, ExportOptions } from "../types/editor";
 
 interface ExportDialogProps {
   isOpen: boolean;
   isExporting: boolean;
-  metadata: ImageMetadata;
+  exportDimensions: { width: number; height: number };
   defaultBaseName: string;
   onClose: () => void;
   onConfirmExport: (options: ExportOptions) => Promise<void>;
@@ -41,7 +41,7 @@ const FORMAT_CHOICES: {
 export function ExportDialog({
   isOpen,
   isExporting,
-  metadata,
+  exportDimensions,
   defaultBaseName,
   onClose,
   onConfirmExport,
@@ -97,7 +97,7 @@ export function ExportDialog({
                 Export Full-Resolution Image
               </h2>
               <p className="text-xs text-zinc-400 font-mono">
-                {metadata.fullWidth} × {metadata.fullHeight} px · Linear-RGB Render
+                {exportDimensions.width} × {exportDimensions.height} px · Linear-RGB Render
               </p>
             </div>
           </div>
@@ -225,7 +225,9 @@ export function ExportDialog({
               {isExporting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Rendering {metadata.fullWidth}×{metadata.fullHeight}...</span>
+                  <span>
+                    Rendering {exportDimensions.width}×{exportDimensions.height}...
+                  </span>
                 </>
               ) : (
                 <>

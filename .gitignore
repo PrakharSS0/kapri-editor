@@ -13,6 +13,9 @@
 *.tsbuildinfo
 *.local
 
+# Local reference docs
+/KORNIA_WEB_PHOTO_EDITOR_GUIDE.md
+
 # Editor / OS
 .DS_Store
 Thumbs.db

@@ -1,0 +1,150 @@
+export type CropPresetId =
+  | "free"
+  | "1:1"
+  | "16:9"
+  | "9:16"
+  | "5:4"
+  | "4:5"
+  | "2:3"
+  | "imax";
+
+export interface CropPresetOption {
+  id: CropPresetId;
+  label: string;
+  sublabel: string;
+  /** Target pixel aspect ratio (width / height), or null for unconstrained Free crop */
+  ratio: number | null;
+}
+
+export const CROP_PRESETS: readonly CropPresetOption[] = [
+  { id: "free", label: "Free", sublabel: "Unconstrained", ratio: null },
+  { id: "1:1", label: "1:1", sublabel: "Square", ratio: 1 },
+  { id: "16:9", label: "16:9", sublabel: "Widescreen", ratio: 16 / 9 },
+  { id: "9:16", label: "9:16", sublabel: "Vertical", ratio: 9 / 16 },
+  { id: "5:4", label: "5:4", sublabel: "Classic", ratio: 5 / 4 },
+  { id: "4:5", label: "4:5", sublabel: "Portrait", ratio: 4 / 5 },
+  { id: "2:3", label: "2:3", sublabel: "35mm", ratio: 2 / 3 },
+  { id: "imax", label: "IMAX", sublabel: "1.43:1", ratio: 1.43 },
+] as const;
+
+export type CropTransformKey =
+  | "rotationDeg"
+  | "translateX"
+  | "translateY"
+  | "translateZ";
+
+export interface CropParamsData {
+  /** Normalized left edge in [0.0, 1.0) */
+  cropX: number;
+  /** Normalized top edge in [0.0, 1.0) */
+  cropY: number;
+  /** Normalized crop width in (0.0, 1.0] */
+  cropW: number;
+  /** Normalized crop height in (0.0, 1.0] */
+  cropH: number;
+  /** Clockwise rotation angle in degrees around the image center [-180, 180] */
+  rotationDeg: number;
+  /** Horizontal planar translation as a fraction of image width [-1.0, 1.0] */
+  translateX: number;
+  /** Vertical planar translation as a fraction of image height [-1.0, 1.0] */
+  translateY: number;
+  /** Z-axis translation controlling zoom in/out [-1.0, 1.0] (0 = 1.00x, + = zoom in) */
+  translateZ: number;
+}
+
+export const NEUTRAL_CROP_PARAMS: Readonly<CropParamsData> = Object.freeze({
+  cropX: 0,
+  cropY: 0,
+  cropW: 1,
+  cropH: 1,
+  rotationDeg: 0,
+  translateX: 0,
+  translateY: 0,
+  translateZ: 0,
+});
+
+export function hasActiveCropBox(c: CropParamsData): boolean {
+  const eps = 1e-4;
+  return (
+    Math.abs(c.cropX) > eps ||
+    Math.abs(c.cropY) > eps ||
+    Math.abs(c.cropW - 1) > eps ||
+    Math.abs(c.cropH - 1) > eps
+  );
+}
+
+export function isNeutralCropParams(c: CropParamsData): boolean {
+  const eps = 1e-4;
+  return (
+    !hasActiveCropBox(c) &&
+    Math.abs(c.rotationDeg) < eps &&
+    Math.abs(c.translateX) < eps &&
+    Math.abs(c.translateY) < eps &&
+    Math.abs(c.translateZ) < eps
+  );
+}
+
+/**
+ * Computes the maximum centered normalized crop box `[cropX, cropY, cropW, cropH]`
+ * matching a target pixel aspect ratio (`pixelWidth / pixelHeight`) for an image of `(imgWidth, imgHeight)`.
+ */
+export function computeCenteredAspectCrop(
+  pixelAspectRatio: number,
+  imgWidth: number,
+  imgHeight: number
+): Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH"> {
+  if (imgWidth <= 0 || imgHeight <= 0 || pixelAspectRatio <= 0) {
+    return { cropX: 0, cropY: 0, cropW: 1, cropH: 1 };
+  }
+
+  // Since pixelW = cropW * imgWidth and pixelH = cropH * imgHeight:
+  // (cropW * imgWidth) / (cropH * imgHeight) = pixelAspectRatio
+  // => cropW / cropH = pixelAspectRatio * (imgHeight / imgWidth)
+  const normRatio = pixelAspectRatio * (imgHeight / imgWidth);
+
+  if (normRatio >= 1) {
+    const cropW = 1;
+    const cropH = Math.min(1, Math.max(0.02, 1 / normRatio));
+    return {
+      cropX: 0,
+      cropY: (1 - cropH) * 0.5,
+      cropW,
+      cropH,
+    };
+  }
+
+  const cropH = 1;
+  const cropW = Math.min(1, Math.max(0.02, normRatio));
+  return {
+    cropX: (1 - cropW) * 0.5,
+    cropY: 0,
+    cropW,
+    cropH,
+  };
+}
+
+/**
+ * Mirrors `CropParams::resolve_pixel_rect` in Rust so UI dimension readouts match WASM output.
+ */
+export function resolvePixelCropDimensions(
+  crop: CropParamsData,
+  srcWidth: number,
+  srcHeight: number
+): { x: number; y: number; width: number; height: number } {
+  const w = Math.max(1, srcWidth);
+  const h = Math.max(1, srcHeight);
+
+  if (!hasActiveCropBox(crop)) {
+    return { x: 0, y: 0, width: w, height: h };
+  }
+
+  const x = Math.min(w - 1, Math.max(0, Math.round(crop.cropX * w)));
+  const y = Math.min(h - 1, Math.max(0, Math.round(crop.cropY * h)));
+  const maxW = w - x;
+  const maxH = h - y;
+
+  const width = Math.min(maxW, Math.max(1, Math.round(crop.cropW * w)));
+  const height = Math.min(maxH, Math.max(1, Math.round(crop.cropH * h)));
+
+  return { x, y, width, height };
+}

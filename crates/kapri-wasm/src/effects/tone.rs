@@ -1,10 +1,14 @@
+//! Fused Linear-RGB Tonal & Color Kernel (`Exposure`, `Brightness`, `Highlights`, `Shadows`,
+//! composed in a single zero-allocation pass with [`super::color`] Vibrance & Saturation).
+
+use super::color::apply_chroma_adjustments;
 use kornia_image::{Image, ImageError};
 use wasm_bindgen::prelude::*;
 
 /// Rec. 709 linear luminance coefficients
-const LUMA_R: f32 = 0.2126;
-const LUMA_G: f32 = 0.7152;
-const LUMA_B: f32 = 0.0722;
+pub const LUMA_R: f32 = 0.2126;
+pub const LUMA_G: f32 = 0.7152;
+pub const LUMA_B: f32 = 0.0722;
 const EPSILON: f32 = 1e-6;
 
 /// Restrained effective intensity constants for smooth photographic response in Linear RGB
@@ -13,12 +17,6 @@ const SHADOW_MAX_STOPS: f32 = 0.85;
 const SHADOW_TOE_LIFT: f32 = 0.010;
 const HIGHLIGHT_STRENGTH: f32 = 0.14;
 const HIGHLIGHT_HEADROOM_FLOOR: f32 = 0.15;
-
-/// Vibrance constants (selective chroma boost + red-orange skin-tone protection)
-const VIBRANCE_POS_STRENGTH: f32 = 0.95;
-const VIBRANCE_NEG_STRENGTH: f32 = 0.85;
-const SKIN_HUE_CENTER: f32 = 0.38; // ~23 deg warm skin hue in (G - B) / (R - min)
-const SKIN_HUE_RADIUS: f32 = 0.58; // Smoothly spans [-12 deg, +58 deg] inside R-dominant sector
 
 /// Core photographic tone & color adjustments evaluated in physically linear RGB
 /// (with film-negative inversion applied in 8-bit gamma-encoded sRGB).
@@ -117,55 +115,6 @@ impl EditParams {
     }
 }
 
-/// Computes a C1-smooth [0.0, 1.0] skin-tone hue weight without trigonometric functions.
-///
-/// Human skin tones across all complexions cluster in the red-dominant warm hue sector
-/// (`~ -12 deg` rosy pink to `+58 deg` golden amber, centered near `+23 deg`).
-/// Because the bell reaches 0.0 strictly inside the `r > g` and `r > b` boundaries,
-/// it transitions with zero discontinuity across the entire 360-degree color wheel.
-#[inline]
-fn compute_skin_tone_weight(r: f32, g: f32, b: f32, chroma: f32) -> f32 {
-    if chroma <= EPSILON || r <= g || r <= b {
-        return 0.0;
-    }
-    let t_hue = (g - b) / chroma;
-    let dist = ((t_hue - SKIN_HUE_CENTER).abs() / SKIN_HUE_RADIUS).min(1.0);
-    let u = 1.0 - dist;
-    u * u * (3.0 - 2.0 * u)
-}
-
-/// Computes selective per-pixel Vibrance chroma multiplier.
-///
-/// - Boosts muted/pastel tones while protecting already-vivid colors from neon clipping.
-/// - Dampens boost on warm skin-tone hues so portraits stay natural.
-#[inline]
-fn compute_vibrance_scale(r: f32, g: f32, b: f32, vibrance: f32) -> f32 {
-    let max_ch = r.max(g).max(b).clamp(0.0, 1.0);
-    let min_ch = r.min(g).min(b).clamp(0.0, 1.0);
-    let linear_chroma = max_ch - min_ch;
-    if linear_chroma <= EPSILON {
-        return 1.0;
-    }
-
-    // Measure existing saturation in perceptual sqrt-light space
-    let max_p = max_ch.sqrt();
-    let min_p = min_ch.sqrt();
-    let chroma_p = max_p - min_p;
-    let sat_p = (0.5 * chroma_p + 0.5 * (chroma_p / max_p)).clamp(0.0, 1.0);
-
-    let skin_weight = compute_skin_tone_weight(r, g, b, linear_chroma);
-
-    if vibrance >= 0.0 {
-        let muted_weight = (1.0 - sat_p) * (1.0 - 0.5 * sat_p);
-        let skin_damp = 1.0 - 0.60 * skin_weight;
-        1.0 + vibrance * VIBRANCE_POS_STRENGTH * muted_weight * skin_damp
-    } else {
-        let muted_weight = 0.35 + 0.65 * (1.0 - sat_p);
-        let skin_damp = 1.0 - 0.35 * skin_weight;
-        (1.0 + vibrance * VIBRANCE_NEG_STRENGTH * muted_weight * skin_damp).max(0.0)
-    }
-}
-
 /// Single-pass fused tone & color adjustment over pre-allocated Linear RGB (`Image<f32, 3>`) buffers.
 ///
 /// Performs zero heap allocations per frame.
@@ -255,22 +204,17 @@ pub fn apply_basic_adjustments(
             b = (b + b_delta).max(0.0);
         }
 
-        // 4. Vibrance (selective muted-chroma boost + skin protection) & uniform Saturation
-        let vib_scale = if has_vibrance {
-            compute_vibrance_scale(r, g, b, params.vibrance)
-        } else {
-            1.0
-        };
-        let chroma_scale = vib_scale * params.saturation;
-
+        // 4. Vibrance & Saturation (delegated inline to `effects::color`)
         let luma_after = LUMA_R * r + LUMA_G * g + LUMA_B * b;
-        r = (luma_after + chroma_scale * (r - luma_after)).clamp(0.0, 1.0);
-        g = (luma_after + chroma_scale * (g - luma_after)).clamp(0.0, 1.0);
-        b = (luma_after + chroma_scale * (b - luma_after)).clamp(0.0, 1.0);
-
-        dst_px[0] = r;
-        dst_px[1] = g;
-        dst_px[2] = b;
+        *dst_px = apply_chroma_adjustments(
+            r,
+            g,
+            b,
+            luma_after,
+            params.saturation,
+            params.vibrance,
+            has_vibrance,
+        );
     }
 
     Ok(())
@@ -329,15 +273,12 @@ mod tests {
             width: 3,
             height: 1,
         };
-        // Pixel 0: Muted cool blue-teal sky (0.20, 0.28, 0.36)
-        // Pixel 1: Already vivid pure blue (0.0, 0.0, 1.0)
-        // Pixel 2: Muted warm skin tone with identical min/max range as Pixel 0 (0.36, 0.26, 0.20)
         let src = Image::<f32, 3>::new(
             size,
             vec![
                 0.20, 0.28, 0.36, // muted sky
                 0.00, 0.00, 1.00, // vivid pure blue
-                0.36, 0.26, 0.20, // warm skin tone (same 0.16 linear chroma!)
+                0.36, 0.26, 0.20, // warm skin tone (same 0.16 linear chroma)
             ],
         )?;
         let mut dst = Image::<f32, 3>::from_size_val(size, 0.0)?;
@@ -352,25 +293,13 @@ mod tests {
         )?;
         let out = dst.as_slice();
 
-        let sky_chroma_before = 0.36 - 0.20;
-        let sky_chroma_after = out[2] - out[0];
-        let sky_gain = sky_chroma_after / sky_chroma_before;
+        let sky_gain = (out[2] - out[0]) / (0.36 - 0.20);
+        let vivid_gain = (out[5] - out[3]) / 1.00;
+        let skin_gain = (out[6] - out[8]) / (0.36 - 0.20);
 
-        let vivid_chroma_before = 1.00 - 0.00;
-        let vivid_chroma_after = out[5] - out[3];
-        let vivid_gain = vivid_chroma_after / vivid_chroma_before;
-
-        let skin_chroma_before = 0.36 - 0.20;
-        let skin_chroma_after = out[6] - out[8];
-        let skin_gain = skin_chroma_after / skin_chroma_before;
-
-        // 1. Muted sky gets a strong chroma boost (> 1.45x)
         assert!(sky_gain > 1.45);
-        // 2. Pure vivid blue gets zero extra push (~1.0x)
         assert!((vivid_gain - 1.0).abs() < 1e-5);
-        // 3. Skin tone gets boosted significantly less than muted sky of equal chroma
         assert!(skin_gain > 1.05 && skin_gain < sky_gain * 0.82);
-
         Ok(())
     }
 

@@ -1,21 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Maximize2, Upload, ZoomIn, ZoomOut } from "lucide-react";
+import { CropOverlay } from "./CropOverlay";
 import type { RenderedPreviewImage } from "../hooks/usePhotoEditor";
+import type { CropParamsData } from "../types/crop";
 import type { ImageMetadata } from "../types/editor";
 
 interface CanvasViewportProps {
   preview: RenderedPreviewImage;
   metadata: ImageMetadata;
+  crop: CropParamsData;
+  lockedPixelRatio: number | null;
+  showCropOverlay: boolean;
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
+  onChangeCropBox: (
+    box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">
+  ) => void;
   onDropNewFile: (file: File) => void;
 }
 
 export function CanvasViewport({
   preview,
   metadata,
+  crop,
+  lockedPixelRatio,
+  showCropOverlay,
   isComparingOriginal,
   isLoadingImage,
+  onChangeCropBox,
   onDropNewFile,
 }: CanvasViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -69,8 +81,7 @@ export function CanvasViewport({
   const stepZoom = (delta: number) => {
     setZoomScale((prev) => {
       const current = prev === "fit" ? 1 : prev;
-      const next = Math.min(3, Math.max(0.25, Number((current + delta).toFixed(2))));
-      return next;
+      return Math.min(3, Math.max(0.25, Number((current + delta).toFixed(2))));
     });
   };
 
@@ -112,9 +123,20 @@ export function CanvasViewport({
             className="block"
           />
 
+          {/* Interactive Rule-of-Thirds Crop Box Overlay */}
+          {showCropOverlay && (
+            <CropOverlay
+              crop={crop}
+              lockedPixelRatio={lockedPixelRatio}
+              fullWidth={metadata.fullWidth}
+              fullHeight={metadata.fullHeight}
+              onChangeCropBox={onChangeCropBox}
+            />
+          )}
+
           {/* Before / After Compare Pill */}
           {isComparingOriginal && (
-            <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-zinc-950/85 backdrop-blur-sm border border-amber-500/40 text-[11px] font-semibold uppercase tracking-wider text-amber-300 shadow-lg">
+            <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-zinc-950/85 backdrop-blur-sm border border-amber-500/40 text-[11px] font-semibold uppercase tracking-wider text-amber-300 shadow-lg">
               Original (Unedited)
             </div>
           )}
@@ -122,7 +144,7 @@ export function CanvasViewport({
       </div>
 
       {/* Bottom Floating Viewport HUD */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-1 rounded-xl bg-zinc-900/90 backdrop-blur-md border border-zinc-800 shadow-lg text-xs text-zinc-300">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl bg-zinc-900/90 backdrop-blur-md border border-zinc-800 shadow-lg text-xs text-zinc-300">
         <button
           type="button"
           onClick={() => stepZoom(-0.25)}
@@ -169,13 +191,13 @@ export function CanvasViewport({
 
         <span className="mx-1.5 h-3.5 w-px bg-zinc-800" />
         <span className="px-1.5 text-[11px] font-mono text-zinc-500">
-          Preview {metadata.previewWidth}×{metadata.previewHeight}
+          Preview {preview.width}×{preview.height}
         </span>
       </div>
 
       {/* Loading Spinner Overlay */}
       {isLoadingImage && (
-        <div className="absolute inset-0 bg-zinc-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-20">
+        <div className="absolute inset-0 bg-zinc-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-30">
           <Loader2 className="w-8 h-8 text-amber-400 animate-spin" />
           <span className="text-sm font-medium text-zinc-200">
             Building Linear-RGB WASM Cache...
@@ -185,7 +207,7 @@ export function CanvasViewport({
 
       {/* Drag & Drop Replacement Overlay */}
       {isDragOverlay && (
-        <div className="absolute inset-3 rounded-2xl border-2 border-dashed border-amber-400 bg-zinc-950/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 z-30 pointer-events-none">
+        <div className="absolute inset-3 rounded-2xl border-2 border-dashed border-amber-400 bg-zinc-950/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 z-40 pointer-events-none">
           <Upload className="w-8 h-8 text-amber-400" />
           <span className="text-sm font-semibold text-zinc-100">
             Drop image to replace active photo

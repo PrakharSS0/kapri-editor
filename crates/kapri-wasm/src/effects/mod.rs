@@ -1,4 +1,10 @@
-//! Placeholder module reserved for upcoming stylization passes:
-//! - Ordered Bayer & Error-Diffusion Dithering (Floyd–Steinberg, Atkinson)
-//! - Monochrome & 4-Angle Anti-Moiré CMYK Halftone Screens
-//! - Kornia CLAHE, Bilateral Pre-Smoothing, and Colormap LUTs
+//! Modular photographic and geometric effects powered by `kornia-rs`.
+//!
+//! Each effect domain lives in its own dedicated submodule:
+//! - [`tone`]: Linear-RGB Exposure, Brightness, Highlights, and Shadows.
+//! - [`color`]: Skin-aware Vibrance, uniform Saturation, and 8-bit sRGB Invert.
+//! - [`crop`]: Free & preset Cropping, central Rotation, and planar Translation.
+
+pub mod color;
+pub mod crop;
+pub mod tone;

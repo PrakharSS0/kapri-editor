@@ -1,3 +1,7 @@
+import type { CropParamsData } from "./crop";
+
+export type InspectorTab = "adjustments" | "crop";
+
 export interface EditParamsData {
   /** Midtone-weighted linear brightness offset in [-0.15, 0.15] (0.0 = neutral) */
   brightness: number;
@@ -76,11 +80,13 @@ export type WorkerRequest =
   | {
       type: "RENDER_PREVIEW";
       params: EditParamsData;
+      crop: CropParamsData;
     }
   | {
       type: "RENDER_FULL";
       requestId: number;
       params: EditParamsData;
+      crop: CropParamsData;
     };
 
 export type WorkerResponse =

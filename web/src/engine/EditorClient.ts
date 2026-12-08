@@ -1,3 +1,4 @@
+import type { CropParamsData } from "../types/crop";
 import type {
   EditParamsData,
   FramePayload,
@@ -18,17 +19,22 @@ interface PendingRpc<T> {
   reject: (reason: Error) => void;
 }
 
+interface PreviewJob {
+  params: EditParamsData;
+  crop: CropParamsData;
+}
+
 /**
  * Main-thread client wrapping the dedicated `kapri-wasm` Web Worker.
  *
- * Implements frame-coalesced preview dispatching (`isPreviewBusy` + `pendingParams`)
- * so 60-120 Hz slider drag events never build up a message queue backlog.
+ * Implements frame-coalesced preview dispatching (`isPreviewBusy` + `pendingJob`)
+ * so 60-120 Hz slider & transform drag events never build up a message queue backlog.
  */
 export class EditorClient {
   private worker: Worker;
   private nextRequestId = 1;
   private isPreviewBusy = false;
-  private pendingPreviewParams: EditParamsData | null = null;
+  private pendingPreviewJob: PreviewJob | null = null;
 
   private pendingLoads = new Map<number, PendingRpc<LoadedEngineInfo>>();
   private pendingExports = new Map<number, PendingRpc<FramePayload>>();
@@ -68,7 +74,7 @@ export class EditorClient {
     maxPreviewDim = 1280
   ): Promise<LoadedEngineInfo> {
     const requestId = this.nextRequestId++;
-    this.pendingPreviewParams = null;
+    this.pendingPreviewJob = null;
     this.isPreviewBusy = false;
 
     return new Promise<LoadedEngineInfo>((resolve, reject) => {
@@ -87,11 +93,14 @@ export class EditorClient {
 
   /**
    * Coalesced preview request: while the Worker is computing frame N, rapid slider moves
-   * overwrite `pendingPreviewParams` so frame N+1 renders only the most recent slider state.
+   * overwrite `pendingPreviewJob` so frame N+1 renders only the latest state.
    */
-  public requestPreview(params: EditParamsData): void {
+  public requestPreview(params: EditParamsData, crop: CropParamsData): void {
     if (this.isPreviewBusy) {
-      this.pendingPreviewParams = { ...params };
+      this.pendingPreviewJob = {
+        params: { ...params },
+        crop: { ...crop },
+      };
       return;
     }
 
@@ -99,14 +108,18 @@ export class EditorClient {
     const msg: WorkerRequest = {
       type: "RENDER_PREVIEW",
       params: { ...params },
+      crop: { ...crop },
     };
     this.worker.postMessage(msg);
   }
 
   /**
-   * Run the fused Linear-RGB kernel on the full-resolution buffer for lossless/high-res export.
+   * Run the geometric + Linear-RGB kernel on the full-resolution buffer for export.
    */
-  public renderFullResolution(params: EditParamsData): Promise<FramePayload> {
+  public renderFullResolution(
+    params: EditParamsData,
+    crop: CropParamsData
+  ): Promise<FramePayload> {
     const requestId = this.nextRequestId++;
     return new Promise<FramePayload>((resolve, reject) => {
       this.pendingExports.set(requestId, { resolve, reject });
@@ -114,6 +127,7 @@ export class EditorClient {
         type: "RENDER_FULL",
         requestId,
         params: { ...params },
+        crop: { ...crop },
       };
       this.worker.postMessage(msg);
     });
@@ -152,10 +166,10 @@ export class EditorClient {
         this.isPreviewBusy = false;
         this.onPreviewFrame(msg.frame);
 
-        if (this.pendingPreviewParams !== null) {
-          const next = this.pendingPreviewParams;
-          this.pendingPreviewParams = null;
-          this.requestPreview(next);
+        if (this.pendingPreviewJob !== null) {
+          const next = this.pendingPreviewJob;
+          this.pendingPreviewJob = null;
+          this.requestPreview(next.params, next.crop);
         }
         return;
       }

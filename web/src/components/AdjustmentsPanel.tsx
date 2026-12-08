@@ -1,4 +1,4 @@
-import { Contrast, Palette, RotateCcw, Sliders, Sun } from "lucide-react";
+import { Contrast, Palette, RotateCcw, Sun } from "lucide-react";
 import {
   NEUTRAL_EDIT_PARAMS,
   type EditParamsData,
@@ -6,13 +6,14 @@ import {
 
 interface AdjustmentsPanelProps {
   params: EditParamsData;
+  hasEdits: boolean;
   disabled: boolean;
   onChange: <K extends keyof EditParamsData>(
     key: K,
     value: EditParamsData[K]
   ) => void;
   onResetParam: (key: keyof EditParamsData) => void;
-  onResetAll: () => void;
+  onResetSection: () => void;
 }
 
 type NumericParamKey = Exclude<keyof EditParamsData, "invert">;
@@ -166,7 +167,6 @@ function SliderControl({
       </div>
 
       <div className="relative flex items-center">
-        {/* Bidirectional active track fill anchored at neutral midpoint */}
         <div
           className="pointer-events-none absolute h-1.5 rounded-full bg-amber-500/75"
           style={{
@@ -174,7 +174,6 @@ function SliderControl({
             width: `${fillWidth}%`,
           }}
         />
-        {/* Neutral tick marker */}
         <div
           className="pointer-events-none absolute w-0.5 h-2.5 bg-zinc-600 rounded-full"
           style={{ left: `${neutralPct}%`, transform: "translateX(-50%)" }}
@@ -198,26 +197,26 @@ function SliderControl({
 
 export function AdjustmentsPanel({
   params,
+  hasEdits,
   disabled,
   onChange,
   onResetParam,
-  onResetAll,
+  onResetSection,
 }: AdjustmentsPanelProps) {
   return (
-    <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-zinc-950 flex flex-col max-h-[42vh] lg:max-h-none">
-      {/* Panel Header */}
-      <div className="h-11 px-4 border-b border-zinc-800/80 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
-          <Sliders className="w-3.5 h-3.5 text-amber-400" />
-          <span>Adjustments</span>
-        </div>
+    <div className="flex-1 flex flex-col min-h-0">
+      {/* Sub-header Bar */}
+      <div className="h-10 px-4 border-b border-zinc-800/70 flex items-center justify-between shrink-0">
+        <span className="text-[11px] font-medium text-zinc-400">
+          Linear-RGB Tone & Chroma
+        </span>
         <button
           type="button"
-          disabled={disabled}
-          onClick={onResetAll}
+          disabled={disabled || !hasEdits}
+          onClick={onResetSection}
           className="text-[11px] font-medium text-zinc-400 hover:text-amber-400 transition-colors disabled:opacity-40 cursor-pointer"
         >
-          Reset All
+          Reset Adjustments
         </button>
       </div>
 
@@ -315,14 +314,6 @@ export function AdjustmentsPanel({
           </div>
         </section>
       </div>
-
-      {/* Footer Tip */}
-      <div className="px-4 py-2.5 border-t border-zinc-900 bg-zinc-950/80 text-[11px] text-zinc-500 flex items-center justify-between shrink-0">
-        <span>Double-click any slider to reset</span>
-        <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400">
-          Hold \
-        </kbd>
-      </div>
-    </aside>
+    </div>
   );
 }

@@ -3,13 +3,11 @@ use getrandom as _;
 
 pub mod buffers;
 pub mod effects;
-pub mod tone;
 
 use buffers::ResolutionBuffers;
+pub use effects::{crop::CropParams, tone::EditParams};
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
-use tone::apply_basic_adjustments;
-pub use tone::EditParams;
 use wasm_bindgen::prelude::*;
 
 /// Stateful dual-resolution photo processing engine backed by `kornia-rs`.
@@ -80,30 +78,53 @@ impl PhotoEditorEngine {
         })
     }
 
+    /// Original uncropped full-resolution width.
     pub fn full_width(&self) -> usize {
-        self.full.width()
+        self.full.src_width()
     }
 
+    /// Original uncropped full-resolution height.
     pub fn full_height(&self) -> usize {
-        self.full.height()
+        self.full.src_height()
     }
 
+    /// Active (post-crop) full-resolution output width.
+    pub fn full_out_width(&self) -> usize {
+        self.full.out_width()
+    }
+
+    /// Active (post-crop) full-resolution output height.
+    pub fn full_out_height(&self) -> usize {
+        self.full.out_height()
+    }
+
+    /// Original uncropped preview width.
     pub fn preview_width(&self) -> usize {
-        self.preview.width()
+        self.preview.src_width()
     }
 
+    /// Original uncropped preview height.
     pub fn preview_height(&self) -> usize {
-        self.preview.height()
+        self.preview.src_height()
     }
 
-    /// Execute the fused Linear-RGB adjustment pass on the preview buffer.
-    pub fn render_preview(&mut self, params: &EditParams) -> Result<(), JsError> {
-        apply_basic_adjustments(
-            &self.preview.linear_src,
-            &mut self.preview.linear_work,
-            *params,
-        )?;
-        self.preview.finalize_to_rgba8(params.invert)?;
+    /// Active (post-crop) preview output width.
+    pub fn preview_out_width(&self) -> usize {
+        self.preview.out_width()
+    }
+
+    /// Active (post-crop) preview output height.
+    pub fn preview_out_height(&self) -> usize {
+        self.preview.out_height()
+    }
+
+    /// Execute the geometric + Linear-RGB tone/color adjustment pass on the preview buffer.
+    pub fn render_preview(
+        &mut self,
+        params: &EditParams,
+        crop: &CropParams,
+    ) -> Result<(), JsError> {
+        self.preview.render_pipeline(*params, *crop)?;
         Ok(())
     }
 
@@ -117,10 +138,9 @@ impl PhotoEditorEngine {
         self.preview.rgba_out.as_slice().len()
     }
 
-    /// Execute the fused Linear-RGB adjustment pass on the full-resolution buffer for export.
-    pub fn render_full(&mut self, params: &EditParams) -> Result<(), JsError> {
-        apply_basic_adjustments(&self.full.linear_src, &mut self.full.linear_work, *params)?;
-        self.full.finalize_to_rgba8(params.invert)?;
+    /// Execute the geometric + Linear-RGB tone/color adjustment pass on the full-resolution buffer.
+    pub fn render_full(&mut self, params: &EditParams, crop: &CropParams) -> Result<(), JsError> {
+        self.full.render_pipeline(*params, *crop)?;
         Ok(())
     }
 
@@ -156,25 +176,53 @@ mod tests {
         assert_eq!(engine.preview_height(), 50);
 
         let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, false);
+        let crop = CropParams::neutral();
         engine
-            .render_preview(&params)
+            .render_preview(&params, &crop)
             .expect("preview render should succeed");
         engine
-            .render_full(&params)
+            .render_full(&params, &crop)
             .expect("full render should succeed");
 
         assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
         assert_eq!(engine.full_rgba_len(), 200 * 100 * 4);
 
-        // Verify alpha channel was preserved on full-res output
         let full_slice =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
         assert_eq!(full_slice[3], 180);
     }
 
     #[test]
+    fn engine_crops_and_rotates_both_preview_and_full_res() {
+        let width = 200;
+        let height = 100;
+        let rgba = vec![200u8; width * height * 4];
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 100).expect("engine should initialize");
+
+        // 1:1 square center crop on 200x100 -> 100x100 full, 50x50 preview, rotated 15 deg + Z zoom
+        let crop = CropParams::new(0.25, 0.0, 0.50, 1.0, 15.0, 0.05, -0.05, 0.25);
+        let neutral = EditParams::neutral();
+
+        engine
+            .render_preview(&neutral, &crop)
+            .expect("cropped preview should render");
+        engine
+            .render_full(&neutral, &crop)
+            .expect("cropped full-res should render");
+
+        assert_eq!(engine.preview_out_width(), 50);
+        assert_eq!(engine.preview_out_height(), 50);
+        assert_eq!(engine.preview_rgba_len(), 50 * 50 * 4);
+
+        assert_eq!(engine.full_out_width(), 100);
+        assert_eq!(engine.full_out_height(), 100);
+        assert_eq!(engine.full_rgba_len(), 100 * 100 * 4);
+    }
+
+    #[test]
     fn invert_flips_srgb_channels_to_255_minus_old_and_keeps_alpha() {
-        // 4 test pixels: White (255,255,255), Black (0,0,0), Red (255,0,0), Mid-gray (128,128,128)
         let rgba: Vec<u8> = vec![
             255, 255, 255, 255, // white -> black (0, 0, 0, 255)
             0, 0, 0, 200, // black -> white (255, 255, 255, 200)
@@ -187,22 +235,18 @@ mod tests {
             invert: true,
             ..EditParams::neutral()
         };
-        assert!(!invert_only.is_neutral());
+        let crop = CropParams::neutral();
 
         engine
-            .render_full(&invert_only)
+            .render_full(&invert_only, &crop)
             .expect("invert render should succeed");
 
         let out =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
 
-        // White -> Black
         assert_eq!(&out[0..4], &[0, 0, 0, 255]);
-        // Black -> White (preserving alpha = 200)
         assert_eq!(&out[4..8], &[255, 255, 255, 200]);
-        // Red (255, 0, 0) -> Cyan (0, 255, 255)
         assert_eq!(&out[8..12], &[0, 255, 255, 255]);
-        // Mid-gray (128) -> 127 (within 1 LSB across sRGB->linear->sRGB roundtrip)
         assert!((out[12] as i32 - 127).abs() <= 1);
     }
 }
