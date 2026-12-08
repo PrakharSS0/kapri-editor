@@ -40,15 +40,15 @@ const TONE_SLIDERS: SliderConfig[] = [
   {
     key: "brightness",
     label: "Brightness",
-    min: -0.5,
-    max: 0.5,
-    step: 0.01,
+    min: -0.15,
+    max: 0.15,
+    step: 0.003,
     neutral: NEUTRAL_EDIT_PARAMS.brightness,
     formatValue: (v) => {
-      const scaled = Math.round(v * 200);
+      const scaled = Math.round((v / 0.15) * 100);
       return `${scaled > 0 ? "+" : ""}${scaled}`;
     },
-    hint: "Global linear luminance offset prior to gamma encoding",
+    hint: "Gentle midtone brightness shift protecting black and white endpoints",
   },
   {
     key: "highlights",

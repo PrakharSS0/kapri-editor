@@ -7,19 +7,26 @@ const LUMA_G: f32 = 0.7152;
 const LUMA_B: f32 = 0.0722;
 const EPSILON: f32 = 1e-6;
 
+/// Restrained effective intensity constants for smooth photographic response in Linear RGB
+const MAX_BRIGHTNESS: f32 = 0.15;
+const SHADOW_MAX_STOPS: f32 = 0.85;
+const SHADOW_TOE_LIFT: f32 = 0.010;
+const HIGHLIGHT_STRENGTH: f32 = 0.14;
+const HIGHLIGHT_HEADROOM_FLOOR: f32 = 0.15;
+
 /// Five core photographic tone & color adjustments evaluated in physically linear RGB.
 #[wasm_bindgen]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditParams {
-    /// Additive brightness offset in [-0.5, 0.5] (0.0 = neutral)
+    /// Midtone-weighted brightness offset in [-0.15, 0.15] (0.0 = neutral)
     pub brightness: f32,
     /// Photographic exposure stops (EV) in [-3.0, 3.0] (0.0 = neutral)
     pub exposure_ev: f32,
     /// Saturation multiplier in [0.0, 2.0] (1.0 = neutral, 0.0 = monochrome)
     pub saturation: f32,
-    /// Shadow lift/crush in [-1.0, 1.0] (0.0 = neutral)
+    /// Normalized shadow lift/deepen control in [-1.0, 1.0] (0.0 = neutral)
     pub shadows: f32,
-    /// Highlight recovery/boost in [-1.0, 1.0] (0.0 = neutral)
+    /// Normalized highlight recovery/boost control in [-1.0, 1.0] (0.0 = neutral)
     pub highlights: f32,
 }
 
@@ -76,7 +83,7 @@ impl EditParams {
     pub fn sanitized(self) -> Self {
         let finite_or = |val: f32, fallback: f32| if val.is_finite() { val } else { fallback };
         Self {
-            brightness: finite_or(self.brightness, 0.0).clamp(-0.5, 0.5),
+            brightness: finite_or(self.brightness, 0.0).clamp(-MAX_BRIGHTNESS, MAX_BRIGHTNESS),
             exposure_ev: finite_or(self.exposure_ev, 0.0).clamp(-3.0, 3.0),
             saturation: finite_or(self.saturation, 1.0).clamp(0.0, 2.0),
             shadows: finite_or(self.shadows, 0.0).clamp(-1.0, 1.0),
@@ -111,6 +118,9 @@ pub fn apply_basic_adjustments(
     }
 
     let exposure_gain = 2.0_f32.powf(params.exposure_ev);
+    let has_shadow_or_highlight =
+        params.shadows.abs() >= EPSILON || params.highlights.abs() >= EPSILON;
+    let has_brightness = params.brightness.abs() >= EPSILON;
 
     let (src_pixels, _) = src_linear.as_slice().as_chunks::<3>();
     let (dst_pixels, _) = dst_linear.as_slice_mut().as_chunks_mut::<3>();
@@ -121,39 +131,57 @@ pub fn apply_basic_adjustments(
         let mut g = sg * exposure_gain;
         let mut b = sb * exposure_gain;
 
-        // 2. Luminance-masked Shadows & Highlights preserving chromatic hue ratios
-        let raw_luma = (LUMA_R * r + LUMA_G * g + LUMA_B * b).max(0.0);
-        let luma = raw_luma.min(1.0);
-        let shadow_mask = (1.0 - luma) * (1.0 - luma);
-        let highlight_mask = luma * luma;
+        // 2. Perceptually masked Shadows & Highlights with restrained intensity
+        if has_shadow_or_highlight {
+            let raw_luma = (LUMA_R * r + LUMA_G * g + LUMA_B * b).max(0.0);
+            let norm_luma = raw_luma.min(1.0);
 
-        let delta = params.shadows * 0.35 * shadow_mask * (1.0 - luma)
-            + params.highlights * 0.35 * highlight_mask * luma;
+            // Use perceptual sqrt-luminance [0..1] so masks target true visual shadows/highlights
+            let perc_luma = norm_luma.sqrt();
+            let inv_perc = 1.0 - perc_luma;
+            let shadow_weight = inv_perc * inv_perc * inv_perc;
+            let highlight_weight = perc_luma * perc_luma * perc_luma;
 
-        // Smoothly recover over-exposed linear headroom (> 1.0) when highlights < 0
-        let headroom = (raw_luma - 1.0).max(0.0);
-        let recovered_headroom = if params.highlights < 0.0 {
-            headroom * (1.0 + params.highlights)
-        } else {
-            headroom
-        };
-        let target_luma = (luma + recovered_headroom + delta).max(0.0);
+            // Shadows: gentle stop-based gain + subtle black-toe lift (avoids black crush & haloing)
+            let shadow_gain = 2.0_f32.powf(params.shadows * SHADOW_MAX_STOPS * shadow_weight);
+            let shadow_toe = params.shadows.max(0.0) * SHADOW_TOE_LIFT * shadow_weight;
+            let after_shadow_luma = raw_luma * shadow_gain + shadow_toe;
 
-        if raw_luma > EPSILON {
-            let tone_ratio = target_luma / raw_luma;
-            r *= tone_ratio;
-            g *= tone_ratio;
-            b *= tone_ratio;
-        } else if delta > 0.0 {
-            r += delta;
-            g += delta;
-            b += delta;
+            // Highlights: restrained delta + monotonic recovery of over-unity linear headroom
+            let highlight_delta = params.highlights * HIGHLIGHT_STRENGTH * highlight_weight;
+            let base_luma = after_shadow_luma.min(1.0);
+            let headroom = (after_shadow_luma - 1.0).max(0.0);
+            let recovered_headroom = if params.highlights < 0.0 {
+                let keep = 1.0 + params.highlights * (1.0 - HIGHLIGHT_HEADROOM_FLOOR);
+                headroom * keep
+            } else {
+                headroom
+            };
+
+            let target_luma = (base_luma + recovered_headroom + highlight_delta).max(0.0);
+
+            if raw_luma > EPSILON {
+                let prop_luma = (target_luma - shadow_toe).max(0.0);
+                let tone_ratio = prop_luma / raw_luma;
+                r = r * tone_ratio + shadow_toe;
+                g = g * tone_ratio + shadow_toe;
+                b = b * tone_ratio + shadow_toe;
+            } else if shadow_toe > 0.0 {
+                r += shadow_toe;
+                g += shadow_toe;
+                b += shadow_toe;
+            }
         }
 
-        // 3. Brightness (additive linear offset)
-        r += params.brightness;
-        g += params.brightness;
-        b += params.brightness;
+        // 3. Brightness: restrained midtone-weighted lift/darken protecting black & white endpoints
+        if has_brightness {
+            let luma_b = (LUMA_R * r + LUMA_G * g + LUMA_B * b).clamp(0.0, 1.0);
+            let midtone_weight = (0.04 + 0.96 * luma_b.sqrt()) * (1.0 - 0.35 * luma_b);
+            let b_delta = params.brightness * midtone_weight;
+            r = (r + b_delta).max(0.0);
+            g = (g + b_delta).max(0.0);
+            b = (b + b_delta).max(0.0);
+        }
 
         // 4. Saturation (linear interpolation against updated Rec. 709 luminance)
         let luma_after = LUMA_R * r + LUMA_G * g + LUMA_B * b;
@@ -238,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_recovery_pulls_back_overexposed_headroom() -> Result<(), ImageError> {
+    fn highlight_recovery_pulls_back_overexposed_headroom_gently() -> Result<(), ImageError> {
         let size = ImageSize {
             width: 1,
             height: 1,
@@ -246,7 +274,7 @@ mod tests {
         let src = Image::<f32, 3>::new(size, vec![0.75, 0.75, 0.75])?;
         let mut dst = Image::<f32, 3>::from_size_val(size, 0.0)?;
 
-        // +1 EV pushes 0.75 -> 1.5 (clipped without highlight recovery), -1.0 highlights recovers it < 1.0
+        // +1 EV pushes 0.75 -> 1.5; -1.0 highlights recovers it below 1.0 without dulling to mid-gray
         let params = EditParams {
             exposure_ev: 1.0,
             highlights: -1.0,
@@ -254,7 +282,47 @@ mod tests {
         };
         apply_basic_adjustments(&src, &mut dst, params)?;
         let out = dst.as_slice();
-        assert!(out[0] < 0.9 && out[0] > 0.5);
+        assert!(out[0] < 0.98 && out[0] > 0.80);
+        Ok(())
+    }
+
+    #[test]
+    fn restrained_brightness_and_shadows_avoid_washout_or_crush() -> Result<(), ImageError> {
+        let size = ImageSize {
+            width: 3,
+            height: 1,
+        };
+        // Black (0.0), dark shadow (0.05), mid-gray (0.216)
+        let src = Image::<f32, 3>::new(
+            size,
+            vec![0.0, 0.0, 0.0, 0.05, 0.05, 0.05, 0.216, 0.216, 0.216],
+        )?;
+        let mut dst = Image::<f32, 3>::from_size_val(size, 0.0)?;
+
+        // Max brightness (+0.15) keeps pure black nearly black (< 0.01 linear)
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                brightness: MAX_BRIGHTNESS,
+                ..EditParams::neutral()
+            },
+        )?;
+        let bright_out = dst.as_slice();
+        assert!(bright_out[0] < 0.01);
+        assert!(bright_out[6] > 0.25 && bright_out[6] < 0.35);
+
+        // Min shadows (-1.0) deepens dark shadows without crushing them to 0.0
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                shadows: -1.0,
+                ..EditParams::neutral()
+            },
+        )?;
+        let dark_out = dst.as_slice();
+        assert!(dark_out[3] > 0.02 && dark_out[3] < 0.05);
         Ok(())
     }
 

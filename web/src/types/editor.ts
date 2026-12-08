@@ -1,5 +1,5 @@
 export interface EditParamsData {
-  /** Additive linear brightness offset in [-0.5, 0.5] (0.0 = neutral) */
+  /** Midtone-weighted linear brightness offset in [-0.15, 0.15] (0.0 = neutral) */
   brightness: number;
   /** Photographic stops (EV) in [-3.0, 3.0] (0.0 = neutral) */
   exposureEv: number;
