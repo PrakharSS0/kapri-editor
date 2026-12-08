@@ -4,10 +4,12 @@ import init, {
   CropParams,
   EditParams,
   PhotoEditorEngine,
+  TextureParams,
   type InitOutput,
 } from "../wasm/pkg/kapri_wasm.js";
 import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
 import type { CropParamsData } from "../types/crop";
+import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
   FramePayload,
@@ -42,7 +44,23 @@ function buildWasmEditParams(params: EditParamsData): EditParams {
     params.vibrance,
     params.shadows,
     params.highlights,
+    params.whites,
+    params.blacks,
     params.invert
+  );
+}
+
+function buildWasmTextureParams(texture: TextureParamsData): TextureParams {
+  return new TextureParams(
+    texture.sharpness,
+    texture.sharpenRadius,
+    texture.sharpenDetail,
+    texture.sharpenMasking,
+    texture.clarity,
+    texture.vignetteAmount,
+    texture.vignetteMidpoint,
+    texture.vignetteFeather,
+    texture.vignetteRoundness
   );
 }
 
@@ -134,11 +152,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_preview(wasmEdit, wasmCrop);
+          engine.render_preview(wasmEdit, wasmTexture, wasmCrop);
         } finally {
           wasmEdit.free();
+          wasmTexture.free();
           wasmCrop.free();
         }
         const elapsed = performance.now() - t0;
@@ -162,11 +182,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          engine.render_full(wasmEdit, wasmCrop);
+          engine.render_full(wasmEdit, wasmTexture, wasmCrop);
         } finally {
           wasmEdit.free();
+          wasmTexture.free();
           wasmCrop.free();
         }
         const elapsed = performance.now() - t0;

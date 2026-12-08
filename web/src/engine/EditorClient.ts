@@ -1,4 +1,5 @@
 import type { CropParamsData } from "../types/crop";
+import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
   FramePayload,
@@ -21,6 +22,7 @@ interface PendingRpc<T> {
 
 interface PreviewJob {
   params: EditParamsData;
+  texture: TextureParamsData;
   crop: CropParamsData;
 }
 
@@ -95,10 +97,15 @@ export class EditorClient {
    * Coalesced preview request: while the Worker is computing frame N, rapid slider moves
    * overwrite `pendingPreviewJob` so frame N+1 renders only the latest state.
    */
-  public requestPreview(params: EditParamsData, crop: CropParamsData): void {
+  public requestPreview(
+    params: EditParamsData,
+    texture: TextureParamsData,
+    crop: CropParamsData
+  ): void {
     if (this.isPreviewBusy) {
       this.pendingPreviewJob = {
         params: { ...params },
+        texture: { ...texture },
         crop: { ...crop },
       };
       return;
@@ -108,16 +115,18 @@ export class EditorClient {
     const msg: WorkerRequest = {
       type: "RENDER_PREVIEW",
       params: { ...params },
+      texture: { ...texture },
       crop: { ...crop },
     };
     this.worker.postMessage(msg);
   }
 
   /**
-   * Run the geometric + Linear-RGB kernel on the full-resolution buffer for export.
+   * Run the geometric + Linear-RGB + Texture kernel on the full-resolution buffer for export.
    */
   public renderFullResolution(
     params: EditParamsData,
+    texture: TextureParamsData,
     crop: CropParamsData
   ): Promise<FramePayload> {
     const requestId = this.nextRequestId++;
@@ -127,6 +136,7 @@ export class EditorClient {
         type: "RENDER_FULL",
         requestId,
         params: { ...params },
+        texture: { ...texture },
         crop: { ...crop },
       };
       this.worker.postMessage(msg);
@@ -169,7 +179,7 @@ export class EditorClient {
         if (this.pendingPreviewJob !== null) {
           const next = this.pendingPreviewJob;
           this.pendingPreviewJob = null;
-          this.requestPreview(next.params, next.crop);
+          this.requestPreview(next.params, next.texture, next.crop);
         }
         return;
       }

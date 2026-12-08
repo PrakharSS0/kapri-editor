@@ -13,6 +13,11 @@ import {
   type CropTransformKey,
 } from "../types/crop";
 import {
+  NEUTRAL_TEXTURE_PARAMS,
+  isNeutralTextureParams,
+  type TextureParamsData,
+} from "../types/texture";
+import {
   NEUTRAL_EDIT_PARAMS,
   isNeutralParams,
   type EditParamsData,
@@ -68,6 +73,9 @@ export function usePhotoEditor() {
 
   const [activeTab, setActiveTabState] = useState<InspectorTab>("adjustments");
   const [params, setParams] = useState<EditParamsData>({ ...NEUTRAL_EDIT_PARAMS });
+  const [textureParams, setTextureParams] = useState<TextureParamsData>({
+    ...NEUTRAL_TEXTURE_PARAMS,
+  });
   const [cropParams, setCropParams] = useState<CropParamsData>({ ...NEUTRAL_CROP_PARAMS });
   const [cropPreset, setCropPreset] = useState<CropPresetId>("free");
   const [customAspectRatio, setCustomAspectRatio] = useState<number | null>(null);
@@ -87,6 +95,8 @@ export function usePhotoEditor() {
   // Refs for synchronous access inside stable callbacks
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const textureRef = useRef(textureParams);
+  textureRef.current = textureParams;
   const cropRef = useRef(cropParams);
   cropRef.current = cropParams;
   const tabRef = useRef(activeTab);
@@ -98,6 +108,7 @@ export function usePhotoEditor() {
   const dispatchPreview = useCallback(
     (
       nextParams: EditParamsData,
+      nextTexture: TextureParamsData,
       nextCrop: CropParamsData,
       nextTab: InspectorTab,
       nextPreviewCropped: boolean,
@@ -108,11 +119,16 @@ export function usePhotoEditor() {
         nextTab,
         nextPreviewCropped
       );
-      if (!force && sameEffectiveCrop(effectiveCrop, lastDispatchedCropRef.current) && nextParams === paramsRef.current) {
+      if (
+        !force &&
+        sameEffectiveCrop(effectiveCrop, lastDispatchedCropRef.current) &&
+        nextParams === paramsRef.current &&
+        nextTexture === textureRef.current
+      ) {
         return;
       }
       lastDispatchedCropRef.current = effectiveCrop;
-      clientRef.current?.requestPreview(nextParams, effectiveCrop);
+      clientRef.current?.requestPreview(nextParams, nextTexture, effectiveCrop);
     },
     []
   );
@@ -192,8 +208,10 @@ export function usePhotoEditor() {
       });
 
       const neutralEdit = { ...NEUTRAL_EDIT_PARAMS };
+      const neutralTexture = { ...NEUTRAL_TEXTURE_PARAMS };
       const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
       setParams(neutralEdit);
+      setTextureParams(neutralTexture);
       setCropParams(neutralCrop);
       setCropPreset("free");
       setCustomAspectRatio(null);
@@ -231,6 +249,7 @@ export function usePhotoEditor() {
       if (metadata) {
         dispatchPreview(
           paramsRef.current,
+          textureRef.current,
           cropRef.current,
           nextTab,
           previewCroppedRef.current,
@@ -247,6 +266,7 @@ export function usePhotoEditor() {
       if (metadata) {
         dispatchPreview(
           paramsRef.current,
+          textureRef.current,
           cropRef.current,
           tabRef.current,
           enabled,
@@ -264,6 +284,7 @@ export function usePhotoEditor() {
       setParams(next);
       dispatchPreview(
         next,
+        textureRef.current,
         cropRef.current,
         tabRef.current,
         previewCroppedRef.current,
@@ -279,6 +300,40 @@ export function usePhotoEditor() {
       setParams(next);
       dispatchPreview(
         next,
+        textureRef.current,
+        cropRef.current,
+        tabRef.current,
+        previewCroppedRef.current,
+        true
+      );
+    },
+    [dispatchPreview]
+  );
+
+  // Texture (Sharpness, Clarity, Vignette)
+  const updateTextureParam = useCallback(
+    <K extends keyof TextureParamsData>(key: K, value: TextureParamsData[K]) => {
+      const next = { ...textureRef.current, [key]: value };
+      setTextureParams(next);
+      dispatchPreview(
+        paramsRef.current,
+        next,
+        cropRef.current,
+        tabRef.current,
+        previewCroppedRef.current,
+        true
+      );
+    },
+    [dispatchPreview]
+  );
+
+  const resetTextureParam = useCallback(
+    (key: keyof TextureParamsData) => {
+      const next = { ...textureRef.current, [key]: NEUTRAL_TEXTURE_PARAMS[key] };
+      setTextureParams(next);
+      dispatchPreview(
+        paramsRef.current,
+        next,
         cropRef.current,
         tabRef.current,
         previewCroppedRef.current,
@@ -290,9 +345,12 @@ export function usePhotoEditor() {
 
   const resetToneAndColorParams = useCallback(() => {
     const neutral = { ...NEUTRAL_EDIT_PARAMS };
+    const neutralTexture = { ...NEUTRAL_TEXTURE_PARAMS };
     setParams(neutral);
+    setTextureParams(neutralTexture);
     dispatchPreview(
       neutral,
+      neutralTexture,
       cropRef.current,
       tabRef.current,
       previewCroppedRef.current,
@@ -300,7 +358,7 @@ export function usePhotoEditor() {
     );
   }, [dispatchPreview]);
 
-  // Crop, Central Rotation & Planar Translation
+  // Crop, Central Rotation & Planar/Z Translation
   const updateCropBox = useCallback(
     (box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">) => {
       const next: CropParamsData = {
@@ -311,6 +369,7 @@ export function usePhotoEditor() {
       // Only re-renders WASM immediately if cropped preview is active; otherwise overlay updates in 0 ms
       dispatchPreview(
         paramsRef.current,
+        textureRef.current,
         next,
         tabRef.current,
         previewCroppedRef.current,
@@ -343,6 +402,7 @@ export function usePhotoEditor() {
       setCropParams(next);
       dispatchPreview(
         paramsRef.current,
+        textureRef.current,
         next,
         tabRef.current,
         previewCroppedRef.current,
@@ -371,6 +431,7 @@ export function usePhotoEditor() {
       setCropParams(next);
       dispatchPreview(
         paramsRef.current,
+        textureRef.current,
         next,
         tabRef.current,
         previewCroppedRef.current,
@@ -392,6 +453,7 @@ export function usePhotoEditor() {
       setCropParams(next);
       dispatchPreview(
         paramsRef.current,
+        textureRef.current,
         next,
         tabRef.current,
         previewCroppedRef.current,
@@ -418,19 +480,28 @@ export function usePhotoEditor() {
     setCustomAspectRatio(null);
     setCustomAspectLabel("");
     setPreviewCroppedState(false);
-    dispatchPreview(paramsRef.current, neutralCrop, tabRef.current, false, true);
+    dispatchPreview(
+      paramsRef.current,
+      textureRef.current,
+      neutralCrop,
+      tabRef.current,
+      false,
+      true
+    );
   }, [dispatchPreview]);
 
   const resetAllParams = useCallback(() => {
     const neutralEdit = { ...NEUTRAL_EDIT_PARAMS };
+    const neutralTexture = { ...NEUTRAL_TEXTURE_PARAMS };
     const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
     setParams(neutralEdit);
+    setTextureParams(neutralTexture);
     setCropParams(neutralCrop);
     setCropPreset("free");
     setCustomAspectRatio(null);
     setCustomAspectLabel("");
     setPreviewCroppedState(false);
-    dispatchPreview(neutralEdit, neutralCrop, tabRef.current, false, true);
+    dispatchPreview(neutralEdit, neutralTexture, neutralCrop, tabRef.current, false, true);
   }, [dispatchPreview]);
 
   const exportFullResolution = useCallback(
@@ -441,8 +512,12 @@ export function usePhotoEditor() {
       setIsExporting(true);
       setErrorMessage(null);
       try {
-        // Export ALWAYS applies the true crop box + rotation + translation at full sensor resolution
-        const fullFrame = await client.renderFullResolution(params, cropParams);
+        // Export ALWAYS applies the true crop box + rotation + translation + texture at full sensor resolution
+        const fullFrame = await client.renderFullResolution(
+          params,
+          textureParams,
+          cropParams
+        );
         await exportFullResFrame(fullFrame, options);
       } catch (err) {
         setErrorMessage(
@@ -453,10 +528,11 @@ export function usePhotoEditor() {
         setIsExporting(false);
       }
     },
-    [cropParams, metadata, params]
+    [cropParams, metadata, params, textureParams]
   );
 
-  const hasToneOrColorEdits = !isNeutralParams(params);
+  const hasToneOrColorEdits =
+    !isNeutralParams(params) || !isNeutralTextureParams(textureParams);
   const hasCropOrTransformEdits = !isNeutralCropParams(cropParams);
   const hasEdits = hasToneOrColorEdits || hasCropOrTransformEdits;
 
@@ -488,6 +564,7 @@ export function usePhotoEditor() {
     activeTab,
     setActiveTab,
     params,
+    textureParams,
     cropParams,
     cropPreset,
     customAspectLabel,
@@ -513,6 +590,8 @@ export function usePhotoEditor() {
     loadSamplePhoto,
     updateParam,
     resetParam,
+    updateTextureParam,
+    resetTextureParam,
     resetToneAndColorParams,
     updateCropBox,
     selectCropPreset,

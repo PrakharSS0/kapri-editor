@@ -1,4 +1,5 @@
 import type { CropParamsData } from "./crop";
+import type { TextureParamsData } from "./texture";
 
 export type InspectorTab = "adjustments" | "crop";
 
@@ -15,6 +16,10 @@ export interface EditParamsData {
   shadows: number;
   /** Highlight recovery/boost in [-1.0, 1.0] (0.0 = neutral) */
   highlights: number;
+  /** Upper tonal white-point endpoint in [-1.0, 1.0] (0.0 = neutral) */
+  whites: number;
+  /** Lower tonal black-point endpoint in [-1.0, 1.0] (0.0 = neutral) */
+  blacks: number;
   /** Film-negative sRGB channel inversion (New = 255 - Old) */
   invert: boolean;
 }
@@ -26,6 +31,8 @@ export const NEUTRAL_EDIT_PARAMS: Readonly<EditParamsData> = Object.freeze({
   vibrance: 0,
   shadows: 0,
   highlights: 0,
+  whites: 0,
+  blacks: 0,
   invert: false,
 });
 
@@ -38,7 +45,9 @@ export function isNeutralParams(p: EditParamsData): boolean {
     Math.abs(p.saturation - 1) < eps &&
     Math.abs(p.vibrance) < eps &&
     Math.abs(p.shadows) < eps &&
-    Math.abs(p.highlights) < eps
+    Math.abs(p.highlights) < eps &&
+    Math.abs(p.whites) < eps &&
+    Math.abs(p.blacks) < eps
   );
 }
 
@@ -80,12 +89,14 @@ export type WorkerRequest =
   | {
       type: "RENDER_PREVIEW";
       params: EditParamsData;
+      texture: TextureParamsData;
       crop: CropParamsData;
     }
   | {
       type: "RENDER_FULL";
       requestId: number;
       params: EditParamsData;
+      texture: TextureParamsData;
       crop: CropParamsData;
     };
 

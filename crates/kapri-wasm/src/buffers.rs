@@ -1,6 +1,7 @@
 use crate::effects::{
     color::apply_invert_u8,
     crop::{apply_geometric_transform, CropParams},
+    texture::{apply_texture_pipeline, TextureParams, TextureScratch},
     tone::{apply_basic_adjustments, EditParams},
 };
 use kornia_image::{Image, ImageError, ImageSize};
@@ -22,6 +23,7 @@ pub struct ResolutionBuffers {
     /// Stored only when the source image contains translucent pixels (alpha < 255).
     alpha_src: Option<Image<f32, 1>>,
     alpha_work: Option<Image<f32, 1>>,
+    texture_scratch: TextureScratch,
 }
 
 impl ResolutionBuffers {
@@ -72,6 +74,7 @@ impl ResolutionBuffers {
             rgba_out,
             alpha_src,
             alpha_work: None,
+            texture_scratch: TextureScratch::new(),
         })
     }
 
@@ -111,11 +114,13 @@ impl ResolutionBuffers {
         Ok(())
     }
 
-    /// Execute the full Geometric (Crop / Rotate / Translate) + Linear-RGB Tone & Color + sRGB/Invert pass.
+    /// Execute Geometric (Crop / Rotate / Translate) + Linear-RGB Tone/Color + Texture + sRGB/Invert pass.
     pub fn render_pipeline(
         &mut self,
         edit_params: EditParams,
+        texture_params: TextureParams,
         crop_params: CropParams,
+        res_scale: f32,
     ) -> Result<(), ImageError> {
         let crop = crop_params.sanitized();
         let rect = crop.resolve_pixel_rect(self.linear_src.size());
@@ -135,6 +140,13 @@ impl ResolutionBuffers {
         } else {
             apply_basic_adjustments(&self.linear_src, &mut self.linear_work, edit_params)?;
         }
+
+        apply_texture_pipeline(
+            &mut self.linear_work,
+            texture_params,
+            &mut self.texture_scratch,
+            res_scale,
+        );
 
         self.finalize_to_rgba8(edit_params.invert, has_geo)
     }

@@ -5,7 +5,7 @@ pub mod buffers;
 pub mod effects;
 
 use buffers::ResolutionBuffers;
-pub use effects::{crop::CropParams, tone::EditParams};
+pub use effects::{crop::CropParams, texture::TextureParams, tone::EditParams};
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
 use wasm_bindgen::prelude::*;
@@ -118,13 +118,15 @@ impl PhotoEditorEngine {
         self.preview.out_height()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color adjustment pass on the preview buffer.
+    /// Execute the geometric + Linear-RGB tone/color + texture pass on the preview buffer.
     pub fn render_preview(
         &mut self,
         params: &EditParams,
+        texture: &TextureParams,
         crop: &CropParams,
     ) -> Result<(), JsError> {
-        self.preview.render_pipeline(*params, *crop)?;
+        self.preview
+            .render_pipeline(*params, *texture, *crop, 1.0)?;
         Ok(())
     }
 
@@ -138,9 +140,22 @@ impl PhotoEditorEngine {
         self.preview.rgba_out.as_slice().len()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color adjustment pass on the full-resolution buffer.
-    pub fn render_full(&mut self, params: &EditParams, crop: &CropParams) -> Result<(), JsError> {
-        self.full.render_pipeline(*params, *crop)?;
+    /// Execute the geometric + Linear-RGB tone/color + texture pass on the full-resolution buffer.
+    pub fn render_full(
+        &mut self,
+        params: &EditParams,
+        texture: &TextureParams,
+        crop: &CropParams,
+    ) -> Result<(), JsError> {
+        let full_max = self.full.src_width().max(self.full.src_height()) as f32;
+        let prev_max = self
+            .preview
+            .src_width()
+            .max(self.preview.src_height())
+            .max(1) as f32;
+        let res_scale = (full_max / prev_max).max(1.0);
+        self.full
+            .render_pipeline(*params, *texture, *crop, res_scale)?;
         Ok(())
     }
 
@@ -175,13 +190,14 @@ mod tests {
         assert_eq!(engine.preview_width(), 100);
         assert_eq!(engine.preview_height(), 50);
 
-        let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, false);
+        let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, 0.1, -0.1, false);
+        let texture = TextureParams::neutral();
         let crop = CropParams::neutral();
         engine
-            .render_preview(&params, &crop)
+            .render_preview(&params, &texture, &crop)
             .expect("preview render should succeed");
         engine
-            .render_full(&params, &crop)
+            .render_full(&params, &texture, &crop)
             .expect("full render should succeed");
 
         assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
@@ -204,12 +220,13 @@ mod tests {
         // 1:1 square center crop on 200x100 -> 100x100 full, 50x50 preview, rotated 15 deg + Z zoom
         let crop = CropParams::new(0.25, 0.0, 0.50, 1.0, 15.0, 0.05, -0.05, 0.25);
         let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
 
         engine
-            .render_preview(&neutral, &crop)
+            .render_preview(&neutral, &texture, &crop)
             .expect("cropped preview should render");
         engine
-            .render_full(&neutral, &crop)
+            .render_full(&neutral, &texture, &crop)
             .expect("cropped full-res should render");
 
         assert_eq!(engine.preview_out_width(), 50);
@@ -235,10 +252,11 @@ mod tests {
             invert: true,
             ..EditParams::neutral()
         };
+        let texture = TextureParams::neutral();
         let crop = CropParams::neutral();
 
         engine
-            .render_full(&invert_only, &crop)
+            .render_full(&invert_only, &texture, &crop)
             .expect("invert render should succeed");
 
         let out =

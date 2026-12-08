@@ -1,5 +1,5 @@
 //! Fused Linear-RGB Tonal & Color Kernel (`Exposure`, `Brightness`, `Highlights`, `Shadows`,
-//! composed in a single zero-allocation pass with [`super::color`] Vibrance & Saturation).
+//! `Whites`, `Blacks`, composed in a single zero-allocation pass with [`super::color`] Vibrance & Saturation).
 
 use super::color::apply_chroma_adjustments;
 use kornia_image::{Image, ImageError};
@@ -35,6 +35,10 @@ pub struct EditParams {
     pub shadows: f32,
     /// Normalized highlight recovery/boost control in [-1.0, 1.0] (0.0 = neutral)
     pub highlights: f32,
+    /// Upper tonal white-point endpoint control in [-1.0, 1.0] (0.0 = neutral)
+    pub whites: f32,
+    /// Lower tonal black-point endpoint control in [-1.0, 1.0] (0.0 = neutral)
+    pub blacks: f32,
     /// Film-negative sRGB channel inversion (`New = 255 - Old`)
     pub invert: bool,
 }
@@ -48,6 +52,8 @@ impl Default for EditParams {
             vibrance: 0.0,
             shadows: 0.0,
             highlights: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
             invert: false,
         }
     }
@@ -55,6 +61,7 @@ impl Default for EditParams {
 
 #[wasm_bindgen]
 impl EditParams {
+    #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(constructor)]
     pub fn new(
         brightness: f32,
@@ -63,6 +70,8 @@ impl EditParams {
         vibrance: f32,
         shadows: f32,
         highlights: f32,
+        whites: f32,
+        blacks: f32,
         invert: bool,
     ) -> Self {
         Self {
@@ -72,6 +81,8 @@ impl EditParams {
             vibrance,
             shadows,
             highlights,
+            whites,
+            blacks,
             invert,
         }
         .sanitized()
@@ -99,6 +110,8 @@ impl EditParams {
             vibrance: finite_or(self.vibrance, 0.0).clamp(-1.0, 1.0),
             shadows: finite_or(self.shadows, 0.0).clamp(-1.0, 1.0),
             highlights: finite_or(self.highlights, 0.0).clamp(-1.0, 1.0),
+            whites: finite_or(self.whites, 0.0).clamp(-1.0, 1.0),
+            blacks: finite_or(self.blacks, 0.0).clamp(-1.0, 1.0),
             invert: self.invert,
         }
     }
@@ -112,6 +125,8 @@ impl EditParams {
             && p.vibrance.abs() < EPSILON
             && p.shadows.abs() < EPSILON
             && p.highlights.abs() < EPSILON
+            && p.whites.abs() < EPSILON
+            && p.blacks.abs() < EPSILON
     }
 }
 
@@ -143,6 +158,7 @@ pub fn apply_basic_adjustments(
     let exposure_gain = 2.0_f32.powf(params.exposure_ev);
     let has_shadow_or_highlight =
         params.shadows.abs() >= EPSILON || params.highlights.abs() >= EPSILON;
+    let has_whites_or_blacks = params.whites.abs() >= EPSILON || params.blacks.abs() >= EPSILON;
     let has_brightness = params.brightness.abs() >= EPSILON;
     let has_vibrance = params.vibrance.abs() >= EPSILON;
 
@@ -191,6 +207,48 @@ pub fn apply_basic_adjustments(
                 r += shadow_toe;
                 g += shadow_toe;
                 b += shadow_toe;
+            }
+        }
+
+        // 2b. Whites & Blacks: shift tonal range endpoints monotonically while preserving hue
+        if has_whites_or_blacks {
+            let raw_luma = (LUMA_R * r + LUMA_G * g + LUMA_B * b).max(0.0);
+            let luma = raw_luma.min(1.0);
+            let inv_l = 1.0 - luma;
+
+            let black_delta = if params.blacks >= 0.0 {
+                params.blacks * 0.042 * inv_l * inv_l
+            } else {
+                params.blacks * 0.022 * inv_l * inv_l
+            };
+            let black_lift = black_delta.max(0.0);
+
+            let w_white = luma;
+            let white_delta = if params.whites >= 0.0 {
+                params.whites * 0.36 * w_white * luma.sqrt()
+            } else {
+                params.whites * 0.22 * w_white * luma.sqrt()
+            };
+
+            let headroom = (raw_luma - 1.0).max(0.0);
+            let recovered_headroom = if params.whites < 0.0 {
+                headroom * (1.0 + 0.75 * params.whites)
+            } else {
+                headroom
+            };
+
+            let target_luma = (luma + recovered_headroom + black_delta + white_delta).max(0.0);
+
+            if raw_luma > EPSILON {
+                let prop_luma = (target_luma - black_lift).max(0.0);
+                let tone_ratio = prop_luma / raw_luma;
+                r = r * tone_ratio + black_lift;
+                g = g * tone_ratio + black_lift;
+                b = b * tone_ratio + black_lift;
+            } else if black_lift > 0.0 {
+                r += black_lift;
+                g += black_lift;
+                b += black_lift;
             }
         }
 
@@ -382,6 +440,77 @@ mod tests {
     }
 
     #[test]
+    fn whites_and_blacks_shift_endpoints_monotonically() -> Result<(), ImageError> {
+        let size = ImageSize {
+            width: 4,
+            height: 1,
+        };
+        // Black (0.0), near-black (0.015), upper highlight (0.75), pure white (1.0)
+        let src = Image::<f32, 3>::new(
+            size,
+            vec![
+                0.0, 0.0, 0.0, // pure black
+                0.015, 0.015, 0.015, // near-black
+                0.75, 0.75, 0.75, // upper highlight
+                1.0, 1.0, 1.0, // pure white
+            ],
+        )?;
+        let mut dst = Image::<f32, 3>::from_size_val(size, 0.0)?;
+
+        // +1.0 Blacks lifts pure black above 0.03 without altering pure white
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                blacks: 1.0,
+                ..EditParams::neutral()
+            },
+        )?;
+        let out_b_pos = dst.as_slice();
+        assert!(out_b_pos[0] > 0.03);
+        assert!((out_b_pos[9] - 1.0).abs() < 1e-5);
+
+        // -1.0 Blacks clips near-black (0.015) to 0.0 while keeping upper highlight (0.75) intact
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                blacks: -1.0,
+                ..EditParams::neutral()
+            },
+        )?;
+        let out_b_neg = dst.as_slice();
+        assert!(out_b_neg[3] <= 1e-6);
+        assert!(out_b_neg[6] > 0.74);
+
+        // +1.0 Whites pushes upper highlight (0.75) strongly while keeping pure black at 0.0
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                whites: 1.0,
+                ..EditParams::neutral()
+            },
+        )?;
+        let out_w_pos = dst.as_slice();
+        assert!((out_w_pos[0]).abs() < 1e-6);
+        assert!(out_w_pos[6] > 0.90);
+
+        // -1.0 Whites pulls pure white (1.0) down smoothly to ~0.78
+        apply_basic_adjustments(
+            &src,
+            &mut dst,
+            EditParams {
+                whites: -1.0,
+                ..EditParams::neutral()
+            },
+        )?;
+        let out_w_neg = dst.as_slice();
+        assert!(out_w_neg[9] > 0.74 && out_w_neg[9] < 0.82);
+        Ok(())
+    }
+
+    #[test]
     fn nan_params_are_sanitized_safely() -> Result<(), ImageError> {
         let size = ImageSize {
             width: 1,
@@ -397,6 +526,8 @@ mod tests {
             f32::NAN,
             f32::NEG_INFINITY,
             0.0,
+            f32::NAN,
+            f32::NEG_INFINITY,
             false,
         );
         apply_basic_adjustments(&src, &mut dst, bad)?;

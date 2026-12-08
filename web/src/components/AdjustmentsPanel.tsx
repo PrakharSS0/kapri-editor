@@ -1,11 +1,15 @@
-import { Contrast, Palette, RotateCcw, Sun } from "lucide-react";
+import { Contrast, Palette, Sun } from "lucide-react";
+import { RangeSlider } from "./RangeSlider";
+import { TextureSection } from "./TextureSection";
 import {
   NEUTRAL_EDIT_PARAMS,
   type EditParamsData,
 } from "../types/editor";
+import type { TextureParamsData } from "../types/texture";
 
 interface AdjustmentsPanelProps {
   params: EditParamsData;
+  texture: TextureParamsData;
   hasEdits: boolean;
   disabled: boolean;
   onChange: <K extends keyof EditParamsData>(
@@ -13,6 +17,11 @@ interface AdjustmentsPanelProps {
     value: EditParamsData[K]
   ) => void;
   onResetParam: (key: keyof EditParamsData) => void;
+  onChangeTexture: <K extends keyof TextureParamsData>(
+    key: K,
+    value: TextureParamsData[K]
+  ) => void;
+  onResetTexture: (key: keyof TextureParamsData) => void;
   onResetSection: () => void;
 }
 
@@ -79,6 +88,32 @@ const TONE_SLIDERS: SliderConfig[] = [
     },
     hint: "Lift dark regions or deepen shadow contrast while preserving hue",
   },
+  {
+    key: "whites",
+    label: "Whites",
+    min: -1.0,
+    max: 1.0,
+    step: 0.01,
+    neutral: NEUTRAL_EDIT_PARAMS.whites,
+    formatValue: (v) => {
+      const scaled = Math.round(v * 100);
+      return `${scaled > 0 ? "+" : ""}${scaled}`;
+    },
+    hint: "Anchor the brightest tonal endpoint (+ pops highlights, − tames bright spots)",
+  },
+  {
+    key: "blacks",
+    label: "Blacks",
+    min: -1.0,
+    max: 1.0,
+    step: 0.01,
+    neutral: NEUTRAL_EDIT_PARAMS.blacks,
+    formatValue: (v) => {
+      const scaled = Math.round(v * 100);
+      return `${scaled > 0 ? "+" : ""}${scaled}`;
+    },
+    hint: "Set the darkest shadow floor (− deepens rich blacks, + creates soft faded lift)",
+  },
 ];
 
 const COLOR_SLIDERS: SliderConfig[] = [
@@ -107,100 +142,15 @@ const COLOR_SLIDERS: SliderConfig[] = [
   },
 ];
 
-function SliderControl({
-  config,
-  value,
-  disabled,
-  onChange,
-  onReset,
-}: {
-  config: SliderConfig;
-  value: number;
-  disabled: boolean;
-  onChange: (val: number) => void;
-  onReset: () => void;
-}) {
-  const isModified = Math.abs(value - config.neutral) > 1e-4;
-  const pct = ((value - config.min) / (config.max - config.min)) * 100;
-  const neutralPct =
-    ((config.neutral - config.min) / (config.max - config.min)) * 100;
-
-  const fillLeft = Math.min(pct, neutralPct);
-  const fillWidth = Math.abs(pct - neutralPct);
-
-  return (
-    <div className="group py-2">
-      <div className="flex items-center justify-between mb-1.5">
-        <button
-          type="button"
-          disabled={disabled}
-          onDoubleClick={onReset}
-          title={`${config.hint} (Double-click to reset)`}
-          className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 group-hover:text-zinc-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span>{config.label}</span>
-          {isModified && (
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-          )}
-        </button>
-
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`text-xs font-mono tabular-nums ${
-              isModified ? "text-amber-300 font-medium" : "text-zinc-500"
-            }`}
-          >
-            {config.formatValue(value)}
-          </span>
-          {isModified && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={onReset}
-              title={`Reset ${config.label}`}
-              className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="relative flex items-center">
-        <div
-          className="pointer-events-none absolute h-1.5 rounded-full bg-amber-500/75"
-          style={{
-            left: `${fillLeft}%`,
-            width: `${fillWidth}%`,
-          }}
-        />
-        <div
-          className="pointer-events-none absolute w-0.5 h-2.5 bg-zinc-600 rounded-full"
-          style={{ left: `${neutralPct}%`, transform: "translateX(-50%)" }}
-        />
-        <input
-          type="range"
-          min={config.min}
-          max={config.max}
-          step={config.step}
-          value={value}
-          disabled={disabled}
-          onDoubleClick={onReset}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
-          aria-label={config.label}
-          className="kapri-slider w-full bg-zinc-800 disabled:opacity-40"
-        />
-      </div>
-    </div>
-  );
-}
-
 export function AdjustmentsPanel({
   params,
+  texture,
   hasEdits,
   disabled,
   onChange,
   onResetParam,
+  onChangeTexture,
+  onResetTexture,
   onResetSection,
 }: AdjustmentsPanelProps) {
   return (
@@ -208,7 +158,7 @@ export function AdjustmentsPanel({
       {/* Sub-header Bar */}
       <div className="h-10 px-4 border-b border-zinc-800/70 flex items-center justify-between shrink-0">
         <span className="text-[11px] font-medium text-zinc-400">
-          Linear-RGB Tone & Chroma
+          Linear-RGB Tone, Color & Texture
         </span>
         <button
           type="button"
@@ -222,7 +172,7 @@ export function AdjustmentsPanel({
 
       {/* Scrollable Controls Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
-        {/* Tone Section */}
+        {/* Light & Tone Section */}
         <section>
           <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             <Sun className="w-3.5 h-3.5 text-zinc-400" />
@@ -230,9 +180,15 @@ export function AdjustmentsPanel({
           </div>
           <div className="divide-y divide-zinc-900/70">
             {TONE_SLIDERS.map((cfg) => (
-              <SliderControl
+              <RangeSlider
                 key={cfg.key}
-                config={cfg}
+                label={cfg.label}
+                min={cfg.min}
+                max={cfg.max}
+                step={cfg.step}
+                neutral={cfg.neutral}
+                formatValue={cfg.formatValue}
+                hint={cfg.hint}
                 value={params[cfg.key]}
                 disabled={disabled}
                 onChange={(val) => onChange(cfg.key, val)}
@@ -250,9 +206,15 @@ export function AdjustmentsPanel({
           </div>
           <div className="divide-y divide-zinc-900/70">
             {COLOR_SLIDERS.map((cfg) => (
-              <SliderControl
+              <RangeSlider
                 key={cfg.key}
-                config={cfg}
+                label={cfg.label}
+                min={cfg.min}
+                max={cfg.max}
+                step={cfg.step}
+                neutral={cfg.neutral}
+                formatValue={cfg.formatValue}
+                hint={cfg.hint}
                 value={params[cfg.key]}
                 disabled={disabled}
                 onChange={(val) => onChange(cfg.key, val)}
@@ -313,6 +275,14 @@ export function AdjustmentsPanel({
             </div>
           </div>
         </section>
+
+        {/* Texture Section (Sharpness, Clarity, Vignette) */}
+        <TextureSection
+          texture={texture}
+          disabled={disabled}
+          onChange={onChangeTexture}
+          onReset={onResetTexture}
+        />
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ export function App() {
     activeTab,
     setActiveTab,
     params,
+    textureParams,
     cropParams,
     cropPreset,
     customAspectLabel,
@@ -37,6 +38,8 @@ export function App() {
     loadSamplePhoto,
     updateParam,
     resetParam,
+    updateTextureParam,
+    resetTextureParam,
     resetToneAndColorParams,
     updateCropBox,
     selectCropPreset,
@@ -136,6 +139,7 @@ export function App() {
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             params={params}
+            textureParams={textureParams}
             cropParams={cropParams}
             cropPreset={cropPreset}
             customRatioLabel={customAspectLabel}
@@ -146,6 +150,8 @@ export function App() {
             disabled={isLoadingImage || isExporting}
             onChangeParam={updateParam}
             onResetParam={resetParam}
+            onChangeTextureParam={updateTextureParam}
+            onResetTextureParam={resetTextureParam}
             onResetToneAndColor={resetToneAndColorParams}
             onSelectCropPreset={selectCropPreset}
             onApplyCustomRatio={applyCustomCropRatio}

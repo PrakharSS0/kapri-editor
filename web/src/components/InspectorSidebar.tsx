@@ -7,11 +7,13 @@ import type {
   CropTransformKey,
 } from "../types/crop";
 import type { EditParamsData, InspectorTab } from "../types/editor";
+import type { TextureParamsData } from "../types/texture";
 
 interface InspectorSidebarProps {
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   params: EditParamsData;
+  textureParams: TextureParamsData;
   cropParams: CropParamsData;
   cropPreset: CropPresetId;
   customRatioLabel: string;
@@ -25,6 +27,11 @@ interface InspectorSidebarProps {
     value: EditParamsData[K]
   ) => void;
   onResetParam: (key: keyof EditParamsData) => void;
+  onChangeTextureParam: <K extends keyof TextureParamsData>(
+    key: K,
+    value: TextureParamsData[K]
+  ) => void;
+  onResetTextureParam: (key: keyof TextureParamsData) => void;
   onResetToneAndColor: () => void;
   onSelectCropPreset: (preset: CropPresetId) => void;
   onApplyCustomRatio: (ratio: number, label: string) => void;
@@ -41,6 +48,7 @@ export function InspectorSidebar({
   activeTab,
   onSelectTab,
   params,
+  textureParams,
   cropParams,
   cropPreset,
   customRatioLabel,
@@ -51,6 +59,8 @@ export function InspectorSidebar({
   disabled,
   onChangeParam,
   onResetParam,
+  onChangeTextureParam,
+  onResetTextureParam,
   onResetToneAndColor,
   onSelectCropPreset,
   onApplyCustomRatio,
@@ -110,10 +120,13 @@ export function InspectorSidebar({
       {activeTab === "adjustments" ? (
         <AdjustmentsPanel
           params={params}
+          texture={textureParams}
           hasEdits={hasToneOrColorEdits}
           disabled={disabled}
           onChange={onChangeParam}
           onResetParam={onResetParam}
+          onChangeTexture={onChangeTextureParam}
+          onResetTexture={onResetTextureParam}
           onResetSection={onResetToneAndColor}
         />
       ) : (
