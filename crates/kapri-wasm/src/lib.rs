@@ -103,7 +103,7 @@ impl PhotoEditorEngine {
             &mut self.preview.linear_work,
             *params,
         )?;
-        self.preview.finalize_to_rgba8()?;
+        self.preview.finalize_to_rgba8(params.invert)?;
         Ok(())
     }
 
@@ -120,7 +120,7 @@ impl PhotoEditorEngine {
     /// Execute the fused Linear-RGB adjustment pass on the full-resolution buffer for export.
     pub fn render_full(&mut self, params: &EditParams) -> Result<(), JsError> {
         apply_basic_adjustments(&self.full.linear_src, &mut self.full.linear_work, *params)?;
-        self.full.finalize_to_rgba8()?;
+        self.full.finalize_to_rgba8(params.invert)?;
         Ok(())
     }
 
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(engine.preview_width(), 100);
         assert_eq!(engine.preview_height(), 50);
 
-        let params = EditParams::new(0.05, 0.5, 1.2, 0.1, -0.2);
+        let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, false);
         engine
             .render_preview(&params)
             .expect("preview render should succeed");
@@ -170,5 +170,39 @@ mod tests {
         let full_slice =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
         assert_eq!(full_slice[3], 180);
+    }
+
+    #[test]
+    fn invert_flips_srgb_channels_to_255_minus_old_and_keeps_alpha() {
+        // 4 test pixels: White (255,255,255), Black (0,0,0), Red (255,0,0), Mid-gray (128,128,128)
+        let rgba: Vec<u8> = vec![
+            255, 255, 255, 255, // white -> black (0, 0, 0, 255)
+            0, 0, 0, 200, // black -> white (255, 255, 255, 200)
+            255, 0, 0, 255, // red -> cyan (0, 255, 255, 255)
+            128, 128, 128, 255, // mid-gray -> ~127
+        ];
+
+        let mut engine = PhotoEditorEngine::new(&rgba, 4, 1, 64).expect("engine should initialize");
+        let invert_only = EditParams {
+            invert: true,
+            ..EditParams::neutral()
+        };
+        assert!(!invert_only.is_neutral());
+
+        engine
+            .render_full(&invert_only)
+            .expect("invert render should succeed");
+
+        let out =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+
+        // White -> Black
+        assert_eq!(&out[0..4], &[0, 0, 0, 255]);
+        // Black -> White (preserving alpha = 200)
+        assert_eq!(&out[4..8], &[255, 255, 255, 200]);
+        // Red (255, 0, 0) -> Cyan (0, 255, 255)
+        assert_eq!(&out[8..12], &[0, 255, 255, 255]);
+        // Mid-gray (128) -> 127 (within 1 LSB across sRGB->linear->sRGB roundtrip)
+        assert!((out[12] as i32 - 127).abs() <= 1);
     }
 }

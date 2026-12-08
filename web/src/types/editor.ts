@@ -3,28 +3,36 @@ export interface EditParamsData {
   brightness: number;
   /** Photographic stops (EV) in [-3.0, 3.0] (0.0 = neutral) */
   exposureEv: number;
-  /** Saturation multiplier in [0.0, 2.0] (1.0 = neutral, 0.0 = grayscale) */
+  /** Uniform saturation multiplier in [0.0, 2.0] (1.0 = neutral, 0.0 = grayscale) */
   saturation: number;
+  /** Selective muted-color vibrance in [-1.0, 1.0] (0.0 = neutral, protects vivid hues & skin tones) */
+  vibrance: number;
   /** Shadow lift/crush in [-1.0, 1.0] (0.0 = neutral) */
   shadows: number;
   /** Highlight recovery/boost in [-1.0, 1.0] (0.0 = neutral) */
   highlights: number;
+  /** Film-negative sRGB channel inversion (New = 255 - Old) */
+  invert: boolean;
 }
 
 export const NEUTRAL_EDIT_PARAMS: Readonly<EditParamsData> = Object.freeze({
   brightness: 0,
   exposureEv: 0,
   saturation: 1,
+  vibrance: 0,
   shadows: 0,
   highlights: 0,
+  invert: false,
 });
 
 export function isNeutralParams(p: EditParamsData): boolean {
   const eps = 1e-4;
   return (
+    !p.invert &&
     Math.abs(p.brightness) < eps &&
     Math.abs(p.exposureEv) < eps &&
     Math.abs(p.saturation - 1) < eps &&
+    Math.abs(p.vibrance) < eps &&
     Math.abs(p.shadows) < eps &&
     Math.abs(p.highlights) < eps
   );

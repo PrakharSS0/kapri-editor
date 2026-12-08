@@ -64,7 +64,10 @@ impl ResolutionBuffers {
     }
 
     /// Encode `linear_work` back to gamma-corrected `RGBA8` inside `rgba_out`.
-    pub fn finalize_to_rgba8(&mut self) -> Result<(), ImageError> {
+    ///
+    /// When `invert` is `true`, flips each 8-bit sRGB channel (`New = 255 - Old`)
+    /// for true film-negative inversion while preserving the original alpha channel.
+    pub fn finalize_to_rgba8(&mut self, invert: bool) -> Result<(), ImageError> {
         rgb_from_linear_rgb(&self.linear_work, &mut self.srgb_work)?;
 
         for (&val_f32, out_u8) in self
@@ -73,7 +76,8 @@ impl ResolutionBuffers {
             .iter()
             .zip(self.rgb8_work.as_slice_mut().iter_mut())
         {
-            *out_u8 = (val_f32.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let quantized = (val_f32.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            *out_u8 = if invert { 255 - quantized } else { quantized };
         }
 
         rgba_from_rgb(&self.rgb8_work, &mut self.rgba_out)?;

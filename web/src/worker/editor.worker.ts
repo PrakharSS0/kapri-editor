@@ -37,8 +37,10 @@ function buildWasmParams(params: EditParamsData): EditParams {
     params.brightness,
     params.exposureEv,
     params.saturation,
+    params.vibrance,
     params.shadows,
-    params.highlights
+    params.highlights,
+    params.invert
   );
 }
 

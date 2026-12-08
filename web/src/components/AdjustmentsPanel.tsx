@@ -1,4 +1,4 @@
-import { Sliders, Sun, Palette, RotateCcw } from "lucide-react";
+import { Contrast, Palette, RotateCcw, Sliders, Sun } from "lucide-react";
 import {
   NEUTRAL_EDIT_PARAMS,
   type EditParamsData,
@@ -15,8 +15,10 @@ interface AdjustmentsPanelProps {
   onResetAll: () => void;
 }
 
+type NumericParamKey = Exclude<keyof EditParamsData, "invert">;
+
 interface SliderConfig {
-  key: keyof EditParamsData;
+  key: NumericParamKey;
   label: string;
   min: number;
   max: number;
@@ -80,6 +82,19 @@ const TONE_SLIDERS: SliderConfig[] = [
 
 const COLOR_SLIDERS: SliderConfig[] = [
   {
+    key: "vibrance",
+    label: "Vibrance",
+    min: -1.0,
+    max: 1.0,
+    step: 0.01,
+    neutral: NEUTRAL_EDIT_PARAMS.vibrance,
+    formatValue: (v) => {
+      const scaled = Math.round(v * 100);
+      return `${scaled > 0 ? "+" : ""}${scaled}`;
+    },
+    hint: "Selectively boosts muted colors while protecting vivid hues and skin tones",
+  },
+  {
     key: "saturation",
     label: "Saturation",
     min: 0.0,
@@ -87,7 +102,7 @@ const COLOR_SLIDERS: SliderConfig[] = [
     step: 0.01,
     neutral: NEUTRAL_EDIT_PARAMS.saturation,
     formatValue: (v) => `${Math.round(v * 100)}%`,
-    hint: "Interpolate chroma against Rec. 709 linear luminance (0% = monochrome)",
+    hint: "Uniformly scales color intensity across every pixel (0% = monochrome)",
   },
 ];
 
@@ -194,7 +209,7 @@ export function AdjustmentsPanel({
       <div className="h-11 px-4 border-b border-zinc-800/80 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
           <Sliders className="w-3.5 h-3.5 text-amber-400" />
-          <span>Basic Adjustments</span>
+          <span>Adjustments</span>
         </div>
         <button
           type="button"
@@ -206,7 +221,7 @@ export function AdjustmentsPanel({
         </button>
       </div>
 
-      {/* Scrollable Sliders Body */}
+      {/* Scrollable Controls Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
         {/* Tone Section */}
         <section>
@@ -228,7 +243,7 @@ export function AdjustmentsPanel({
           </div>
         </section>
 
-        {/* Color Section */}
+        {/* Color & Chroma Section */}
         <section>
           <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             <Palette className="w-3.5 h-3.5 text-zinc-400" />
@@ -245,6 +260,58 @@ export function AdjustmentsPanel({
                 onReset={() => onResetParam(cfg.key)}
               />
             ))}
+
+            {/* Invert Effect (Film Negative: New = 255 - Old) */}
+            <div className="pt-3 pb-1">
+              <div
+                className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
+                  params.invert
+                    ? "bg-amber-500/10 border-amber-500/40"
+                    : "bg-zinc-900/40 border-zinc-800/80 hover:border-zinc-700/80"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Contrast
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        params.invert ? "text-amber-400" : "text-zinc-400"
+                      }`}
+                    />
+                    <span className="text-xs font-medium text-zinc-200">
+                      Invert Colors
+                    </span>
+                    {params.invert && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[10px] text-zinc-500 leading-snug">
+                    Film negative flip (255 − RGB)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={params.invert}
+                  aria-label="Invert Colors"
+                  disabled={disabled}
+                  onClick={() => onChange("invert", !params.invert)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    params.invert
+                      ? "bg-amber-500 border-amber-400"
+                      : "bg-zinc-800 border-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                      params.invert
+                        ? "translate-x-4 bg-zinc-950"
+                        : "translate-x-0.5 bg-zinc-300"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
           </div>
         </section>
       </div>
