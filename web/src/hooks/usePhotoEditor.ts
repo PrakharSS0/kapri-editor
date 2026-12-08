@@ -70,6 +70,8 @@ export function usePhotoEditor() {
   const [params, setParams] = useState<EditParamsData>({ ...NEUTRAL_EDIT_PARAMS });
   const [cropParams, setCropParams] = useState<CropParamsData>({ ...NEUTRAL_CROP_PARAMS });
   const [cropPreset, setCropPreset] = useState<CropPresetId>("free");
+  const [customAspectRatio, setCustomAspectRatio] = useState<number | null>(null);
+  const [customAspectLabel, setCustomAspectLabel] = useState<string>("");
   const [previewCroppedInCropTab, setPreviewCroppedState] = useState(false);
 
   const [metadata, setMetadata] = useState<ImageMetadata | null>(null);
@@ -194,6 +196,8 @@ export function usePhotoEditor() {
       setParams(neutralEdit);
       setCropParams(neutralCrop);
       setCropPreset("free");
+      setCustomAspectRatio(null);
+      setCustomAspectLabel("");
       setPreviewCroppedState(false);
       lastDispatchedCropRef.current = neutralCrop;
       setLastRenderMs(info.initialFrame.renderMs);
@@ -319,6 +323,9 @@ export function usePhotoEditor() {
   const selectCropPreset = useCallback(
     (presetId: CropPresetId) => {
       setCropPreset(presetId);
+      if (presetId === "custom") {
+        return;
+      }
       const preset = CROP_PRESETS.find((p) => p.id === presetId);
       if (!preset || preset.ratio === null || !metadata) {
         return;
@@ -326,6 +333,34 @@ export function usePhotoEditor() {
 
       const fitted = computeCenteredAspectCrop(
         preset.ratio,
+        metadata.fullWidth,
+        metadata.fullHeight
+      );
+      const next: CropParamsData = {
+        ...cropRef.current,
+        ...fitted,
+      };
+      setCropParams(next);
+      dispatchPreview(
+        paramsRef.current,
+        next,
+        tabRef.current,
+        previewCroppedRef.current,
+        false
+      );
+    },
+    [dispatchPreview, metadata]
+  );
+
+  const applyCustomCropRatio = useCallback(
+    (ratio: number, label: string) => {
+      setCropPreset("custom");
+      setCustomAspectRatio(ratio);
+      setCustomAspectLabel(label);
+      if (!metadata) return;
+
+      const fitted = computeCenteredAspectCrop(
+        ratio,
         metadata.fullWidth,
         metadata.fullHeight
       );
@@ -380,6 +415,8 @@ export function usePhotoEditor() {
     const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
     setCropParams(neutralCrop);
     setCropPreset("free");
+    setCustomAspectRatio(null);
+    setCustomAspectLabel("");
     setPreviewCroppedState(false);
     dispatchPreview(paramsRef.current, neutralCrop, tabRef.current, false, true);
   }, [dispatchPreview]);
@@ -390,6 +427,8 @@ export function usePhotoEditor() {
     setParams(neutralEdit);
     setCropParams(neutralCrop);
     setCropPreset("free");
+    setCustomAspectRatio(null);
+    setCustomAspectLabel("");
     setPreviewCroppedState(false);
     dispatchPreview(neutralEdit, neutralCrop, tabRef.current, false, true);
   }, [dispatchPreview]);
@@ -426,7 +465,9 @@ export function usePhotoEditor() {
     : null;
 
   const activePresetRatio =
-    CROP_PRESETS.find((p) => p.id === cropPreset)?.ratio ?? null;
+    cropPreset === "custom"
+      ? customAspectRatio
+      : (CROP_PRESETS.find((p) => p.id === cropPreset)?.ratio ?? null);
 
   const activePreview = isComparingOriginal ? originalPreview : editedPreview;
   const showInteractiveCropOverlay = Boolean(
@@ -449,6 +490,7 @@ export function usePhotoEditor() {
     params,
     cropParams,
     cropPreset,
+    customAspectLabel,
     activePresetRatio,
     previewCroppedInCropTab,
     setPreviewCroppedInCropTab,
@@ -474,6 +516,7 @@ export function usePhotoEditor() {
     resetToneAndColorParams,
     updateCropBox,
     selectCropPreset,
+    applyCustomCropRatio,
     updateCropTransform,
     stepRotation90,
     resetCropOnly,

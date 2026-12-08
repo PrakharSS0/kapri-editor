@@ -14,6 +14,7 @@ export function App() {
     params,
     cropParams,
     cropPreset,
+    customAspectLabel,
     activePresetRatio,
     previewCroppedInCropTab,
     setPreviewCroppedInCropTab,
@@ -39,6 +40,7 @@ export function App() {
     resetToneAndColorParams,
     updateCropBox,
     selectCropPreset,
+    applyCustomCropRatio,
     updateCropTransform,
     stepRotation90,
     resetCropOnly,
@@ -136,6 +138,7 @@ export function App() {
             params={params}
             cropParams={cropParams}
             cropPreset={cropPreset}
+            customRatioLabel={customAspectLabel}
             croppedDimensions={croppedFullDimensions}
             previewCroppedInCropTab={previewCroppedInCropTab}
             hasToneOrColorEdits={hasToneOrColorEdits}
@@ -145,6 +148,7 @@ export function App() {
             onResetParam={resetParam}
             onResetToneAndColor={resetToneAndColorParams}
             onSelectCropPreset={selectCropPreset}
+            onApplyCustomRatio={applyCustomCropRatio}
             onSetPreviewCropped={setPreviewCroppedInCropTab}
             onChangeCropTransform={updateCropTransform}
             onStepRotation90={stepRotation90}

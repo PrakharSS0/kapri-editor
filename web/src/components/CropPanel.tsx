@@ -1,4 +1,6 @@
+import { useState } from "react";
 import {
+  Check,
   Crop,
   Eye,
   Move,
@@ -10,6 +12,7 @@ import {
 import {
   CROP_PRESETS,
   isNeutralCropParams,
+  parseCustomAspectRatio,
   type CropParamsData,
   type CropPresetId,
   type CropTransformKey,
@@ -18,10 +21,12 @@ import {
 interface CropPanelProps {
   crop: CropParamsData;
   activePreset: CropPresetId;
+  customRatioLabel: string;
   croppedDimensions: { width: number; height: number };
   previewCropped: boolean;
   disabled: boolean;
   onSelectPreset: (preset: CropPresetId) => void;
+  onApplyCustomRatio: (ratio: number, label: string) => void;
   onSetPreviewCropped: (enabled: boolean) => void;
   onChangeTransform: <K extends CropTransformKey>(
     key: K,
@@ -129,16 +134,38 @@ function TransformSlider({
 export function CropPanel({
   crop,
   activePreset,
+  customRatioLabel,
   croppedDimensions,
   previewCropped,
   disabled,
   onSelectPreset,
+  onApplyCustomRatio,
   onSetPreviewCropped,
   onChangeTransform,
   onStepRotation90,
   onResetCrop,
 }: CropPanelProps) {
+  const [customInput, setCustomInput] = useState("");
+  const [customError, setCustomError] = useState<string | null>(null);
+
   const hasCropChanges = !isNeutralCropParams(crop);
+
+  const handlePresetClick = (presetId: CropPresetId) => {
+    setCustomError(null);
+    onSelectPreset(presetId);
+  };
+
+  const handleApplyCustom = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseCustomAspectRatio(customInput);
+    if (!parsed.ok) {
+      setCustomError(parsed.error);
+      return;
+    }
+    setCustomError(null);
+    setCustomInput(parsed.label);
+    onApplyCustomRatio(parsed.ratio, parsed.label);
+  };
 
   const stepZoomZ = (deltaZ: number) => {
     const next = Math.min(1, Math.max(-1, Number((crop.translateZ + deltaZ).toFixed(2))));
@@ -181,7 +208,7 @@ export function CropPanel({
                   key={preset.id}
                   type="button"
                   disabled={disabled}
-                  onClick={() => onSelectPreset(preset.id)}
+                  onClick={() => handlePresetClick(preset.id)}
                   className={`py-2 px-1.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 ${
                     isSelected
                       ? "bg-amber-500/15 border-amber-500 text-amber-300 shadow-xs"
@@ -198,6 +225,59 @@ export function CropPanel({
               );
             })}
           </div>
+
+          {/* Custom Ratio Input (e.g. 1:2, 21:9, 2.39:1) */}
+          <form onSubmit={handleApplyCustom} className="mt-3">
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="kapri-custom-ratio"
+                className="text-[11px] font-medium text-zinc-400"
+              >
+                Custom Ratio
+              </label>
+              {activePreset === "custom" && customRatioLabel && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[10px] font-mono text-amber-300">
+                  Active {customRatioLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                id="kapri-custom-ratio"
+                type="text"
+                value={customInput}
+                disabled={disabled}
+                onChange={(e) => {
+                  setCustomInput(e.target.value);
+                  if (customError) setCustomError(null);
+                }}
+                placeholder="e.g. 1:2 or 21:9"
+                aria-label="Custom aspect ratio"
+                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-zinc-900 border text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none transition-colors disabled:opacity-40 ${
+                  customError
+                    ? "border-red-500/70 focus:border-red-400"
+                    : activePreset === "custom"
+                      ? "border-amber-500/70 focus:border-amber-400"
+                      : "border-zinc-800 focus:border-amber-500"
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={disabled || !customInput.trim()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-zinc-200 border border-zinc-700 hover:border-amber-400 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed shrink-0"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Apply</span>
+              </button>
+            </div>
+
+            {customError && (
+              <p role="alert" className="mt-1 text-[10px] text-red-400">
+                {customError}
+              </p>
+            )}
+          </form>
 
           {/* Toggle between Interactive Framing Overlay vs Isolated Cropped View */}
           <div className="mt-3 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-900/40 border border-zinc-800/80">

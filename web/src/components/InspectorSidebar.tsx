@@ -14,6 +14,7 @@ interface InspectorSidebarProps {
   params: EditParamsData;
   cropParams: CropParamsData;
   cropPreset: CropPresetId;
+  customRatioLabel: string;
   croppedDimensions: { width: number; height: number };
   previewCroppedInCropTab: boolean;
   hasToneOrColorEdits: boolean;
@@ -26,6 +27,7 @@ interface InspectorSidebarProps {
   onResetParam: (key: keyof EditParamsData) => void;
   onResetToneAndColor: () => void;
   onSelectCropPreset: (preset: CropPresetId) => void;
+  onApplyCustomRatio: (ratio: number, label: string) => void;
   onSetPreviewCropped: (enabled: boolean) => void;
   onChangeCropTransform: <K extends CropTransformKey>(
     key: K,
@@ -41,6 +43,7 @@ export function InspectorSidebar({
   params,
   cropParams,
   cropPreset,
+  customRatioLabel,
   croppedDimensions,
   previewCroppedInCropTab,
   hasToneOrColorEdits,
@@ -50,6 +53,7 @@ export function InspectorSidebar({
   onResetParam,
   onResetToneAndColor,
   onSelectCropPreset,
+  onApplyCustomRatio,
   onSetPreviewCropped,
   onChangeCropTransform,
   onStepRotation90,
@@ -116,10 +120,12 @@ export function InspectorSidebar({
         <CropPanel
           crop={cropParams}
           activePreset={cropPreset}
+          customRatioLabel={customRatioLabel}
           croppedDimensions={croppedDimensions}
           previewCropped={previewCroppedInCropTab}
           disabled={disabled}
           onSelectPreset={onSelectCropPreset}
+          onApplyCustomRatio={onApplyCustomRatio}
           onSetPreviewCropped={onSetPreviewCropped}
           onChangeTransform={onChangeCropTransform}
           onStepRotation90={onStepRotation90}

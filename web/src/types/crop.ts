@@ -6,10 +6,11 @@ export type CropPresetId =
   | "5:4"
   | "4:5"
   | "2:3"
-  | "imax";
+  | "imax"
+  | "custom";
 
 export interface CropPresetOption {
-  id: CropPresetId;
+  id: Exclude<CropPresetId, "custom">;
   label: string;
   sublabel: string;
   /** Target pixel aspect ratio (width / height), or null for unconstrained Free crop */
@@ -147,4 +148,52 @@ export function resolvePixelCropDimensions(
   const height = Math.min(maxH, Math.max(1, Math.round(crop.cropH * h)));
 
   return { x, y, width, height };
+}
+
+export type CustomRatioParseResult =
+  | { ok: true; ratio: number; label: string }
+  | { ok: false; error: string };
+
+const TWO_PART_RATIO_RE = /^\s*([+-]?\d*(?:\.\d+)?)\s*[:/x×]\s*([+-]?\d*(?:\.\d+)?)\s*$/i;
+const SINGLE_NUMBER_RATIO_RE = /^\s*([+-]?\d*(?:\.\d+)?)\s*$/;
+
+/**
+ * Parses user-entered aspect ratios such as `"1:2"`, `"21:9"`, `"2.39:1"`, `"3/2"`, or `"1.85"`.
+ */
+export function parseCustomAspectRatio(rawInput: string): CustomRatioParseResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Enter a ratio like 1:2 or 21:9." };
+  }
+
+  let ratio: number;
+  let label: string;
+
+  const twoPart = TWO_PART_RATIO_RE.exec(trimmed);
+  if (twoPart && twoPart[1] !== "" && twoPart[2] !== "") {
+    const w = Number(twoPart[1]);
+    const h = Number(twoPart[2]);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+      return { ok: false, error: "Both width and height must be positive numbers." };
+    }
+    ratio = w / h;
+    label = `${w}:${h}`;
+  } else {
+    const single = SINGLE_NUMBER_RATIO_RE.exec(trimmed);
+    if (!single || single[1] === "") {
+      return { ok: false, error: "Use W:H format (e.g. 1:2, 21:9, or 2.39:1)." };
+    }
+    const r = Number(single[1]);
+    if (!Number.isFinite(r) || r <= 0) {
+      return { ok: false, error: "Ratio must be a positive number." };
+    }
+    ratio = r;
+    label = `${r}:1`;
+  }
+
+  if (ratio < 0.05 || ratio > 20) {
+    return { ok: false, error: "Ratio must be between 1:20 and 20:1." };
+  }
+
+  return { ok: true, ratio, label };
 }
