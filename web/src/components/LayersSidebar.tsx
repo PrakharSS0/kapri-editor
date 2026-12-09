@@ -1,7 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUp,
+  Blend,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   ImagePlus,
@@ -10,6 +16,13 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
+import {
+  BLEND_MODE_GROUPS,
+  BLEND_MODE_OPTIONS,
+  DEFAULT_BLEND_MODE,
+  getBlendModeOption,
+  type BlendMode,
+} from "../types/blend";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
   computeInitialOverlayPlacement,
@@ -24,6 +37,7 @@ interface LayersSidebarProps {
   documentInfo: DocumentInfo;
   layers: LayerState[];
   selectedLayerId: string | null;
+  previewBlendMode: { layerId: string; mode: BlendMode } | null;
   disabled: boolean;
   isAddingLayer: boolean;
   onAddOverlayImage: (file: File) => void;
@@ -34,6 +48,8 @@ interface LayersSidebarProps {
   onRemoveLayer: (layerId: string) => void;
   onResetLayerPlacement: (layerId: string) => void;
   onUpdateLayerOpacity: (layerId: string, opacity: number) => void;
+  onUpdateLayerBlendMode: (layerId: string, blendMode: BlendMode) => void;
+  onPreviewLayerBlendMode: (layerId: string | null, blendMode?: BlendMode) => void;
 }
 
 function LayerThumbnail({
@@ -90,10 +106,18 @@ function LayerThumbnail({
   );
 }
 
+interface DropdownAnchorRect {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
 export function LayersSidebar({
   documentInfo,
   layers,
   selectedLayerId,
+  previewBlendMode,
   disabled,
   isAddingLayer,
   onAddOverlayImage,
@@ -104,8 +128,15 @@ export function LayersSidebar({
   onRemoveLayer,
   onResetLayerPlacement,
   onUpdateLayerOpacity,
+  onUpdateLayerBlendMode,
+  onPreviewLayerBlendMode,
 }: LayersSidebarProps) {
   const addInputRef = useRef<HTMLInputElement | null>(null);
+  const blendTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const blendMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [isBlendMenuOpen, setIsBlendMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<DropdownAnchorRect | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -120,8 +151,161 @@ export function LayersSidebar({
     .map((layer, stackIndex) => ({ layer, stackIndex }))
     .reverse();
 
-  const selectedLayer =
-    layers.find((l) => l.id === selectedLayerId) ?? layers[0] ?? null;
+  const selectedStackIndex = Math.max(
+    0,
+    layers.findIndex((l) => l.id === selectedLayerId)
+  );
+  const selectedLayer = layers[selectedStackIndex] ?? layers[0] ?? null;
+
+  const hasVisibleLayerBeneath = selectedLayer
+    ? layers.slice(0, selectedStackIndex).some((l) => l.visible && l.opacity > 0)
+    : false;
+
+  const committedBlendMode: BlendMode =
+    selectedLayer?.blendMode ?? DEFAULT_BLEND_MODE;
+  const activePreviewMode: BlendMode | null =
+    selectedLayer &&
+    previewBlendMode &&
+    previewBlendMode.layerId === selectedLayer.id
+      ? previewBlendMode.mode
+      : null;
+  const displayedBlendMode: BlendMode = activePreviewMode ?? committedBlendMode;
+  const displayedBlendInfo = getBlendModeOption(displayedBlendMode);
+  const isNonNormalBlend = committedBlendMode !== DEFAULT_BLEND_MODE;
+
+  const closeBlendMenu = (clearPreview = true) => {
+    setIsBlendMenuOpen(false);
+    if (clearPreview) {
+      onPreviewLayerBlendMode(null);
+    }
+  };
+
+  const openBlendMenu = () => {
+    if (disabled || !selectedLayer) return;
+    const btn = blendTriggerRef.current;
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const viewportH = window.innerHeight;
+      const spaceBelow = viewportH - rect.bottom - 12;
+      const maxHeight = Math.max(180, Math.min(420, spaceBelow));
+      setMenuAnchor({
+        top: rect.bottom + 4,
+        left: rect.left,
+        width: Math.max(224, rect.width),
+        maxHeight,
+      });
+    }
+    setIsBlendMenuOpen(true);
+  };
+
+  const toggleBlendMenu = () => {
+    if (isBlendMenuOpen) {
+      closeBlendMenu(true);
+    } else {
+      openBlendMenu();
+    }
+  };
+
+  const stepBlendMode = (delta: -1 | 1) => {
+    if (!selectedLayer || disabled) return;
+    const currentIdx = BLEND_MODE_OPTIONS.findIndex(
+      (opt) => opt.id === committedBlendMode
+    );
+    const safeIdx = currentIdx >= 0 ? currentIdx : 0;
+    const nextIdx =
+      (safeIdx + delta + BLEND_MODE_OPTIONS.length) % BLEND_MODE_OPTIONS.length;
+    onUpdateLayerBlendMode(selectedLayer.id, BLEND_MODE_OPTIONS[nextIdx].id);
+  };
+
+  // Close blend menu when disabled, selected layer changes, Escape pressed, or outside click
+  useEffect(() => {
+    if (!isBlendMenuOpen) return;
+    if (disabled || !selectedLayer) {
+      setIsBlendMenuOpen(false);
+      onPreviewLayerBlendMode(null);
+      return;
+    }
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        blendTriggerRef.current?.contains(target) ||
+        blendMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsBlendMenuOpen(false);
+      onPreviewLayerBlendMode(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsBlendMenuOpen(false);
+        onPreviewLayerBlendMode(null);
+        blendTriggerRef.current?.focus();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const basis = activePreviewMode ?? committedBlendMode;
+        const idx = BLEND_MODE_OPTIONS.findIndex((o) => o.id === basis);
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        const nextIdx =
+          ((idx >= 0 ? idx : 0) + delta + BLEND_MODE_OPTIONS.length) %
+          BLEND_MODE_OPTIONS.length;
+        const nextMode = BLEND_MODE_OPTIONS[nextIdx].id;
+        onPreviewLayerBlendMode(selectedLayer.id, nextMode);
+        const itemEl = blendMenuRef.current?.querySelector<HTMLElement>(
+          `[data-blend-id="${nextMode}"]`
+        );
+        itemEl?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter" && activePreviewMode) {
+        e.preventDefault();
+        onUpdateLayerBlendMode(selectedLayer.id, activePreviewMode);
+        setIsBlendMenuOpen(false);
+        blendTriggerRef.current?.focus();
+      }
+    };
+
+    const handleWindowResizeOrScroll = () => {
+      const btn = blendTriggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      setMenuAnchor({
+        top: rect.bottom + 4,
+        left: rect.left,
+        width: Math.max(224, rect.width),
+        maxHeight: Math.max(180, Math.min(420, spaceBelow)),
+      });
+    };
+
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleWindowResizeOrScroll);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleWindowResizeOrScroll);
+    };
+  }, [
+    activePreviewMode,
+    committedBlendMode,
+    disabled,
+    isBlendMenuOpen,
+    onPreviewLayerBlendMode,
+    onUpdateLayerBlendMode,
+    selectedLayer,
+  ]);
+
+  // Auto-scroll active blend option into view when opening the dropdown
+  useEffect(() => {
+    if (!isBlendMenuOpen) return;
+    const itemEl = blendMenuRef.current?.querySelector<HTMLElement>(
+      `[data-blend-id="${committedBlendMode}"]`
+    );
+    itemEl?.scrollIntoView({ block: "nearest" });
+  }, [committedBlendMode, isBlendMenuOpen]);
 
   const selectedDefaultPlacement = selectedLayer
     ? selectedLayer.isBackground
@@ -151,7 +335,7 @@ export function LayersSidebar({
   return (
     <aside
       aria-label="Layers"
-      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-ink-800/80 bg-ink-950 flex flex-col max-h-[28vh] lg:max-h-none select-none"
+      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-ink-800/80 bg-ink-950 flex flex-col max-h-[36vh] lg:max-h-none select-none"
     >
       {/* Header + Add Image Action */}
       <div className="px-3 py-2.5 border-b border-ink-800/80 flex items-center justify-between gap-2 shrink-0">
@@ -189,69 +373,248 @@ export function LayersSidebar({
         </button>
       </div>
 
-      {/* Selected Overlay Opacity / Transparency Control */}
-      {selectedLayer && !selectedLayer.isBackground && (
-        <div className="px-3 py-2.5 border-b border-ink-800/80 bg-ink-900/35 shrink-0">
-          <div className="flex items-center justify-between mb-1.5">
-            <button
-              type="button"
-              disabled={disabled}
-              onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
-              title="Overlay layer opacity (Double-click to reset to 100%)"
-              className="flex items-center gap-1.5 text-[11px] font-medium text-ink-300 hover:text-ink-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              <span>Opacity</span>
-              {selectedLayer.opacity < 0.995 && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
-              )}
-            </button>
+      {/* Clip Studio–Style Layer Blending Mode & Alpha Opacity Controls */}
+      {selectedLayer && (
+        <div className="px-3 py-2.5 border-b border-ink-800/80 bg-ink-900/35 space-y-2.5 shrink-0">
+          {/* Blending Mode Selector */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center gap-1.5">
+                <Blend className="w-3 h-3 text-accent-400" />
+                <span className="text-[11px] font-medium text-ink-300">
+                  Blending Mode
+                </span>
+                {(isNonNormalBlend || activePreviewMode !== null) && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+                )}
+              </div>
 
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`text-[11px] font-mono tabular-nums ${
-                  selectedLayer.opacity < 0.995
-                    ? "text-accent-300 font-medium"
-                    : "text-ink-400"
-                }`}
-              >
-                {Math.round(selectedLayer.opacity * 100)}%
-              </span>
-              {selectedLayer.opacity < 0.995 && (
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
-                  title="Reset opacity to 100%"
-                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer"
+                  onClick={() => stepBlendMode(-1)}
+                  title="Previous blending mode"
+                  aria-label="Previous blending mode"
+                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <ChevronLeft className="w-3 h-3" />
                 </button>
-              )}
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => stepBlendMode(1)}
+                  title="Next blending mode"
+                  aria-label="Next blending mode"
+                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-3 h-3" />
+                </button>
+                {isNonNormalBlend && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      closeBlendMenu(true);
+                      onUpdateLayerBlendMode(selectedLayer.id, DEFAULT_BLEND_MODE);
+                    }}
+                    title="Reset blending mode to Normal"
+                    aria-label="Reset blending mode to Normal"
+                    className="p-0.5 ml-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             </div>
+
+            <button
+              ref={blendTriggerRef}
+              type="button"
+              disabled={disabled}
+              aria-haspopup="listbox"
+              aria-expanded={isBlendMenuOpen}
+              aria-label="Layer blending mode"
+              onClick={toggleBlendMenu}
+              onKeyDown={(e) => {
+                if (!isBlendMenuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                  e.preventDefault();
+                  stepBlendMode(e.key === "ArrowDown" ? 1 : -1);
+                }
+              }}
+              className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                isBlendMenuOpen
+                  ? "bg-ink-900 border-accent-500/60 text-ink-50 shadow-xs"
+                  : isNonNormalBlend
+                    ? "bg-accent-500/12 border-accent-500/45 text-accent-200 hover:border-accent-400/70"
+                    : "bg-ink-900/80 border-ink-800 text-ink-200 hover:border-ink-700 hover:text-ink-100"
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="truncate">{displayedBlendInfo.label}</span>
+                {activePreviewMode && activePreviewMode !== committedBlendMode && (
+                  <span className="px-1 py-px rounded bg-accent-500/20 text-[9px] font-semibold uppercase tracking-wider text-accent-300 shrink-0">
+                    Preview
+                  </span>
+                )}
+              </div>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-ink-400 shrink-0 transition-transform ${
+                  isBlendMenuOpen ? "rotate-180 text-accent-300" : ""
+                }`}
+              />
+            </button>
+
+            <p className="mt-1 text-[10px] text-ink-500 leading-snug line-clamp-2">
+              {displayedBlendInfo.description}
+            </p>
+
+            {!hasVisibleLayerBeneath &&
+              displayedBlendMode !== DEFAULT_BLEND_MODE && (
+                <p className="mt-1 text-[10px] text-accent-300/85 leading-snug">
+                  Add an overlay or move this layer above another visible layer to
+                  see {displayedBlendInfo.label} blending.
+                </p>
+              )}
           </div>
 
-          <div className="relative flex items-center">
-            <div
-              className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-accent-500/75"
-              style={{ width: `${Math.round(selectedLayer.opacity * 100)}%` }}
-            />
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={selectedLayer.opacity}
-              disabled={disabled}
-              onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
-              onChange={(e) =>
-                onUpdateLayerOpacity(selectedLayer.id, parseFloat(e.target.value))
-              }
-              aria-label="Layer opacity"
-              className="kapri-slider w-full bg-ink-800 disabled:opacity-40"
-            />
+          {/* Alpha Blending / Layer Opacity Control */}
+          <div className="pt-2 border-t border-ink-800/60">
+            <div className="flex items-center justify-between mb-1.5">
+              <button
+                type="button"
+                disabled={disabled}
+                onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
+                title="Layer alpha opacity (Double-click to reset to 100%)"
+                className="flex items-center gap-1.5 text-[11px] font-medium text-ink-300 hover:text-ink-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Opacity</span>
+                {selectedLayer.opacity < 0.995 && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+                )}
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    selectedLayer.opacity < 0.995
+                      ? "text-accent-300 font-medium"
+                      : "text-ink-400"
+                  }`}
+                >
+                  {Math.round(selectedLayer.opacity * 100)}%
+                </span>
+                {selectedLayer.opacity < 0.995 && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
+                    title="Reset opacity to 100%"
+                    className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="relative flex items-center">
+              <div
+                className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-accent-500/75"
+                style={{ width: `${Math.round(selectedLayer.opacity * 100)}%` }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={selectedLayer.opacity}
+                disabled={disabled}
+                onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
+                onChange={(e) =>
+                  onUpdateLayerOpacity(
+                    selectedLayer.id,
+                    parseFloat(e.target.value)
+                  )
+                }
+                aria-label="Layer opacity"
+                className="kapri-slider w-full bg-ink-800 disabled:opacity-40"
+              />
+            </div>
           </div>
         </div>
       )}
+
+      {/* Portal Blending Mode Menu (Categorized Clip Studio Paint Palette) */}
+      {isBlendMenuOpen &&
+        selectedLayer &&
+        menuAnchor &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={blendMenuRef}
+            role="listbox"
+            aria-label="Clip Studio layer blending modes"
+            onMouseLeave={() => onPreviewLayerBlendMode(null)}
+            style={{
+              top: `${menuAnchor.top}px`,
+              left: `${menuAnchor.left}px`,
+              width: `${menuAnchor.width}px`,
+              maxHeight: `${menuAnchor.maxHeight}px`,
+            }}
+            className="fixed z-50 overflow-y-auto rounded-xl bg-ink-950/98 backdrop-blur-md border border-ink-700/90 shadow-2xl shadow-black/85 py-1.5 select-none"
+          >
+            {BLEND_MODE_GROUPS.map((group, groupIdx) => (
+              <div
+                key={group.id}
+                className={
+                  groupIdx > 0 ? "mt-1 pt-1 border-t border-ink-800/80" : ""
+                }
+              >
+                <div className="px-2.5 py-1 text-[9px] font-semibold uppercase tracking-wider text-ink-500">
+                  {group.label}
+                </div>
+                {group.modes.map((opt) => {
+                  const isCommitted = opt.id === committedBlendMode;
+                  const isPreviewed = opt.id === activePreviewMode;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      data-blend-id={opt.id}
+                      aria-selected={isCommitted}
+                      onMouseEnter={() =>
+                        onPreviewLayerBlendMode(selectedLayer.id, opt.id)
+                      }
+                      onFocus={() =>
+                        onPreviewLayerBlendMode(selectedLayer.id, opt.id)
+                      }
+                      onClick={() => {
+                        onUpdateLayerBlendMode(selectedLayer.id, opt.id);
+                        setIsBlendMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                        isCommitted
+                          ? "bg-accent-500/18 text-accent-200 font-medium"
+                          : isPreviewed
+                            ? "bg-ink-800/90 text-ink-50"
+                            : "text-ink-300 hover:bg-ink-900 hover:text-ink-100"
+                      }`}
+                      title={opt.description}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {isCommitted && (
+                        <Check className="w-3.5 h-3.5 text-accent-400 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>,
+          document.body
+        )}
 
       {/* Scrollable Layer Stack (Top-to-Bottom) */}
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
@@ -260,6 +623,11 @@ export function LayersSidebar({
           const isTopMost = stackIndex === layers.length - 1;
           const isBottomMost = stackIndex === 0;
           const edited = hasLayerEdits(layer);
+          const layerBlend = layer.blendMode ?? DEFAULT_BLEND_MODE;
+          const layerBlendLabel =
+            layerBlend !== DEFAULT_BLEND_MODE
+              ? getBlendModeOption(layerBlend).label
+              : null;
 
           return (
             <div
@@ -280,7 +648,10 @@ export function LayersSidebar({
                   : "bg-ink-900/45 border-ink-800/80 hover:border-ink-700 hover:bg-ink-900/80"
               } ${!layer.visible ? "opacity-60" : ""}`}
             >
-              <LayerThumbnail preview={layer.editedPreview} visible={layer.visible} />
+              <LayerThumbnail
+                preview={layer.editedPreview}
+                visible={layer.visible}
+              />
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -295,12 +666,12 @@ export function LayersSidebar({
                   {edited && (
                     <span
                       className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0"
-                      title="Layer has Kapri adjustments"
+                      title="Layer has Kapri adjustments or blending"
                     />
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 mt-0.5">
+                <div className="flex items-center flex-wrap gap-1 mt-0.5">
                   <span
                     className={`px-1 py-px rounded text-[9px] font-semibold uppercase tracking-wider ${
                       layer.isBackground
@@ -310,10 +681,19 @@ export function LayersSidebar({
                   >
                     {layer.isBackground ? "Base" : "Overlay"}
                   </span>
-                  <span className="text-[10px] font-mono text-ink-500 truncate">
-                    {layer.metadata.fullWidth}×{layer.metadata.fullHeight}
-                  </span>
-                  {!layer.isBackground && layer.opacity < 0.995 && (
+                  {layerBlendLabel ? (
+                    <span
+                      className="px-1 py-px rounded bg-accent-500/20 border border-accent-500/35 text-[9px] font-medium text-accent-200 truncate max-w-[5.5rem]"
+                      title={`Blend mode: ${layerBlendLabel}`}
+                    >
+                      {layerBlendLabel}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-mono text-ink-500 truncate">
+                      {layer.metadata.fullWidth}×{layer.metadata.fullHeight}
+                    </span>
+                  )}
+                  {layer.opacity < 0.995 && (
                     <span className="px-1 py-px rounded bg-ink-800 text-[9px] font-mono text-accent-300 shrink-0">
                       {Math.round(layer.opacity * 100)}%
                     </span>

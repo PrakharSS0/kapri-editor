@@ -1,18 +1,16 @@
 import { useRef, useState } from "react";
-import { Loader2, Sparkles, Upload } from "lucide-react";
+import { Loader2, Upload } from "lucide-react";
 
 interface DropZoneProps {
   isLoading: boolean;
   isRestoringSession?: boolean;
   onSelectFile: (file: File) => void;
-  onLoadSample: () => void;
 }
 
 export function DropZone({
   isLoading,
   isRestoringSession = false,
   onSelectFile,
-  onLoadSample,
 }: DropZoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -99,7 +97,7 @@ export function DropZone({
           . Supports full-resolution JPEG, PNG, WebP, and AVIF.
         </p>
 
-        <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="mt-7 flex items-center justify-center">
           <button
             type="button"
             disabled={isLoading || isRestoringSession}
@@ -108,16 +106,6 @@ export function DropZone({
           >
             <Upload className="w-4 h-4 stroke-[2.2]" />
             <span>Choose Image</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isLoading || isRestoringSession}
-            onClick={onLoadSample}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-ink-900 hover:bg-ink-800 text-ink-200 border border-ink-800 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-accent-400" />
-            <span>Load Sample Photo</span>
           </button>
         </div>
 

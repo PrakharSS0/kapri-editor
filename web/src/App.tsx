@@ -16,6 +16,7 @@ export function App() {
     layers,
     selectedLayer,
     selectedLayerId,
+    previewBlendMode,
     isSingleLayerCroppedMode,
     params,
     textureParams,
@@ -49,7 +50,6 @@ export function App() {
     dismissError,
     uploadImage,
     addOverlayImage,
-    loadSamplePhoto,
     closeDocument,
     selectLayer,
     toggleLayerVisibility,
@@ -59,6 +59,8 @@ export function App() {
     updateLayerPlacement,
     resetLayerPlacement,
     updateLayerOpacity,
+    updateLayerBlendMode,
+    setLayerBlendModePreview,
     updateParam,
     resetParam,
     updateTextureParam,
@@ -164,6 +166,7 @@ export function App() {
             documentInfo={documentInfo}
             layers={layers}
             selectedLayerId={selectedLayerId}
+            previewBlendMode={previewBlendMode}
             disabled={isLoadingImage || isExporting}
             isAddingLayer={isAddingLayer}
             onAddOverlayImage={addOverlayImage}
@@ -174,11 +177,14 @@ export function App() {
             onRemoveLayer={removeLayer}
             onResetLayerPlacement={resetLayerPlacement}
             onUpdateLayerOpacity={updateLayerOpacity}
+            onUpdateLayerBlendMode={updateLayerBlendMode}
+            onPreviewLayerBlendMode={setLayerBlendModePreview}
           />
           <CanvasViewport
             documentInfo={documentInfo}
             layers={layers}
             selectedLayerId={selectedLayerId}
+            previewBlendMode={previewBlendMode}
             isSingleLayerCroppedMode={isSingleLayerCroppedMode}
             cropTool={cropTool}
             lockedPixelRatio={activePresetRatio}
@@ -235,7 +241,6 @@ export function App() {
             isLoading={isLoadingImage}
             isRestoringSession={isRestoringSession}
             onSelectFile={uploadImage}
-            onLoadSample={loadSamplePhoto}
           />
         </main>
       )}

@@ -1,3 +1,4 @@
+import { DEFAULT_BLEND_MODE, type BlendMode } from "./blend";
 import {
   isNeutralCropParams,
   resolvePixelCropDimensions,
@@ -46,8 +47,10 @@ export interface LayerState {
   name: string;
   isBackground: boolean;
   visible: boolean;
-  /** Layer opacity in [0.0, 1.0] (only adjustable for overlay layers above the base layer) */
+  /** Layer alpha opacity in [0.0, 1.0] */
   opacity: number;
+  /** Clip Studio Paint layer blending mode (default: "normal") */
+  blendMode: BlendMode;
   metadata: ImageMetadata;
   placement: LayerPlacement;
   params: EditParamsData;
@@ -160,11 +163,17 @@ export function computeLayerVisibleRect(
 export function hasLayerEdits(
   layer: Pick<
     LayerState,
-    "params" | "textureParams" | "stylizeParams" | "cropParams" | "opacity"
+    | "params"
+    | "textureParams"
+    | "stylizeParams"
+    | "cropParams"
+    | "opacity"
+    | "blendMode"
   >
 ): boolean {
   return (
     Math.abs(layer.opacity - 1) > 1e-4 ||
+    (layer.blendMode ?? DEFAULT_BLEND_MODE) !== DEFAULT_BLEND_MODE ||
     !isNeutralParams(layer.params) ||
     !isNeutralTextureParams(layer.textureParams) ||
     !isNeutralStylizeParams(layer.stylizeParams) ||

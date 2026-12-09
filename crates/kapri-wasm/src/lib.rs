@@ -7,7 +7,8 @@ pub mod session;
 
 use buffers::ResolutionBuffers;
 pub use effects::{
-    crop::CropParams, stylize::StylizeParams, texture::TextureParams, tone::EditParams,
+    blend::LayerCompositor, crop::CropParams, stylize::StylizeParams, texture::TextureParams,
+    tone::EditParams,
 };
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};

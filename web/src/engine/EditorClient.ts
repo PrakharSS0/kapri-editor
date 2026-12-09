@@ -2,6 +2,7 @@ import { cloneCropParams, type CropParamsData } from "../types/crop";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
+  CompositeExportLayerSpec,
   EditParamsData,
   EncodeLayerStateInput,
   EncodedLayerStateItem,
@@ -325,6 +326,40 @@ export class EditorClient {
     });
   }
 
+  /**
+   * Render and alpha-composite all visible layers at full document resolution inside Rust WebAssembly,
+   * applying each layer's placement rectangle, opacity, and Clip Studio Paint blend mode.
+   */
+  public renderCompositeFullResolution(
+    outputWidth: number,
+    outputHeight: number,
+    layers: CompositeExportLayerSpec[],
+    flattenWhite = false
+  ): Promise<FramePayload> {
+    const requestId = this.nextRequestId++;
+    return new Promise<FramePayload>((resolve, reject) => {
+      this.pendingExports.set(requestId, { resolve, reject });
+      const msg: WorkerRequest = {
+        type: "RENDER_COMPOSITE_FULL",
+        requestId,
+        outputWidth,
+        outputHeight,
+        flattenWhite,
+        layers: layers.map((l) => ({
+          layerId: l.layerId,
+          params: { ...l.params },
+          texture: { ...l.texture },
+          stylize: { ...l.stylize },
+          crop: cloneCropParams(l.crop),
+          rect: { ...l.rect },
+          opacity: l.opacity,
+          blendMode: l.blendMode,
+        })),
+      };
+      this.worker.postMessage(msg);
+    });
+  }
+
   public dispose(): void {
     const err = new Error("Editor client disposed.");
     for (const rpc of this.pendingLoads.values()) rpc.reject(err);
@@ -379,7 +414,8 @@ export class EditorClient {
         return;
       }
 
-      case "FULL_FRAME": {
+      case "FULL_FRAME":
+      case "COMPOSITE_FULL_FRAME": {
         const rpc = this.pendingExports.get(msg.requestId);
         if (rpc) {
           this.pendingExports.delete(msg.requestId);

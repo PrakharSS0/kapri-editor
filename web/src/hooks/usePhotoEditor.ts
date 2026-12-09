@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorClient } from "../engine/EditorClient";
-import { createSamplePhotoFile, decodeImageFile } from "../engine/decode";
-import {
-  exportCompositedLayers,
-  exportFullResFrame,
-  stripFileExtension,
-  type CompositeLayerFrame,
-} from "../engine/export";
+import { decodeImageFile } from "../engine/decode";
+import { exportFullResFrame, stripFileExtension } from "../engine/export";
+import { DEFAULT_BLEND_MODE, type BlendMode } from "../types/blend";
 import {
   clearPersistedSession,
   deleteLayerAsset,
@@ -43,6 +39,7 @@ import {
 import {
   NEUTRAL_EDIT_PARAMS,
   isNeutralParams,
+  type CompositeExportLayerSpec,
   type EditParamsData,
   type ExportOptions,
   type InspectorTab,
@@ -148,6 +145,10 @@ export function usePhotoEditor() {
   const [documentInfo, setDocumentInfo] = useState<DocumentInfo | null>(null);
   const [layers, setLayers] = useState<LayerState[]>([]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [previewBlendMode, setPreviewBlendMode] = useState<{
+    layerId: string;
+    mode: BlendMode;
+  } | null>(null);
   const [lastRenderMs, setLastRenderMs] = useState<number | null>(null);
 
   const [isLoadingImage, setIsLoadingImage] = useState(false);
@@ -239,6 +240,7 @@ export function usePhotoEditor() {
           visible: l.visible,
           isBackground: l.isBackground,
           opacity: l.opacity,
+          blendMode: l.blendMode,
           centerX: l.placement.centerX,
           centerY: l.placement.centerY,
           scale: l.placement.scale,
@@ -427,9 +429,10 @@ export function usePhotoEditor() {
           restoredLayers.push({
             id: entry.id,
             name: entry.name || fileName,
-            isBackground: i === 0 ? true : ds.isBackground,
+            isBackground: ds.isBackground,
             visible: ds.visible,
             opacity: ds.opacity,
+            blendMode: ds.blendMode,
             metadata: layerMeta,
             placement: {
               centerX: ds.centerX,
@@ -458,7 +461,13 @@ export function usePhotoEditor() {
 
         if (isCancelled() || restoredLayers.length === 0) return;
 
-        const bgMeta = restoredLayers[0].metadata;
+        if (!restoredLayers.some((l) => l.isBackground)) {
+          restoredLayers[0] = { ...restoredLayers[0], isBackground: true };
+        }
+
+        const bgMeta = (
+          restoredLayers.find((l) => l.isBackground) ?? restoredLayers[0]
+        ).metadata;
         const restoredDoc: DocumentInfo = {
           ...manifest.documentInfo,
           fullWidth: bgMeta.fullWidth,
@@ -633,6 +642,7 @@ export function usePhotoEditor() {
         isBackground: true,
         visible: true,
         opacity: 1,
+        blendMode: DEFAULT_BLEND_MODE,
         metadata,
         placement: { ...DEFAULT_BACKGROUND_PLACEMENT },
         params: { ...NEUTRAL_EDIT_PARAMS },
@@ -669,6 +679,7 @@ export function usePhotoEditor() {
       setDocumentInfo(nextDoc);
       setLayers([bgLayer]);
       setSelectedLayerId(layerId);
+      setPreviewBlendMode(null);
       setPreviewCroppedState(false);
       setLastRenderMs(info.initialFrame.renderMs);
       setIsComparingOriginal(false);
@@ -760,6 +771,7 @@ export function usePhotoEditor() {
           isBackground: false,
           visible: true,
           opacity: 1,
+          blendMode: DEFAULT_BLEND_MODE,
           metadata,
           placement,
           params: { ...NEUTRAL_EDIT_PARAMS },
@@ -807,6 +819,7 @@ export function usePhotoEditor() {
 
         setLayers(nextLayers);
         setSelectedLayerId(layerId);
+        setPreviewBlendMode(null);
         setLastRenderMs(info.initialFrame.renderMs);
         setIsComparingOriginal(false);
       } catch (err) {
@@ -820,20 +833,6 @@ export function usePhotoEditor() {
     [dispatchLayerPreview, getSelectedLayerSync]
   );
 
-  const loadSamplePhoto = useCallback(async () => {
-    setIsLoadingImage(true);
-    setErrorMessage(null);
-    try {
-      const sampleFile = await createSamplePhotoFile();
-      await uploadImage(sampleFile);
-    } catch (err) {
-      setIsLoadingImage(false);
-      setErrorMessage(
-        err instanceof Error ? err.message : "Could not generate sample photo."
-      );
-    }
-  }, [uploadImage]);
-
   const selectLayer = useCallback(
     (layerId: string) => {
       if (layerId === selectedLayerIdRef.current) return;
@@ -843,6 +842,7 @@ export function usePhotoEditor() {
       const prevSelected = getSelectedLayerSync();
       selectedLayerIdRef.current = layerId;
       setSelectedLayerId(layerId);
+      setPreviewBlendMode(null);
 
       if (tabRef.current === "crop" && !previewCroppedRef.current) {
         if (prevSelected && hasActiveCropBox(prevSelected.cropParams)) {
@@ -973,13 +973,44 @@ export function usePhotoEditor() {
     const clamped = Math.min(1, Math.max(0, Number.isFinite(opacity) ? opacity : 1));
     setLayers((prev) => {
       const idx = prev.findIndex((l) => l.id === layerId);
-      if (idx === -1 || prev[idx].isBackground) return prev;
+      if (idx === -1) return prev;
       const next = [...prev];
       next[idx] = { ...next[idx], opacity: clamped };
       layersRef.current = next;
       return next;
     });
   }, []);
+
+  const updateLayerBlendMode = useCallback(
+    (layerId: string, blendMode: BlendMode) => {
+      setPreviewBlendMode(null);
+      setLayers((prev) => {
+        const idx = prev.findIndex((l) => l.id === layerId);
+        if (idx === -1) return prev;
+        if (prev[idx].blendMode === blendMode) return prev;
+        const next = [...prev];
+        next[idx] = { ...next[idx], blendMode };
+        layersRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  const setLayerBlendModePreview = useCallback(
+    (layerId: string | null, mode?: BlendMode) => {
+      if (!layerId || !mode) {
+        setPreviewBlendMode(null);
+        return;
+      }
+      setPreviewBlendMode((prev) =>
+        prev && prev.layerId === layerId && prev.mode === mode
+          ? prev
+          : { layerId, mode }
+      );
+    },
+    []
+  );
 
   const updateSelectedLayer = useCallback(
     (
@@ -1294,11 +1325,13 @@ export function usePhotoEditor() {
 
   const resetAllParams = useCallback(() => {
     const doc = documentInfoRef.current;
+    setPreviewBlendMode(null);
     setPreviewCroppedState(false);
     previewCroppedRef.current = false;
     updateSelectedLayer((layer) => ({
       ...layer,
       opacity: 1,
+      blendMode: DEFAULT_BLEND_MODE,
       params: { ...NEUTRAL_EDIT_PARAMS },
       textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
       stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
@@ -1343,7 +1376,7 @@ export function usePhotoEditor() {
             DEFAULT_BACKGROUND_PLACEMENT
           );
 
-        if (singleCroppedMode) {
+        if (singleCroppedMode && Math.abs(visibleLayers[0].opacity - 1) < 1e-4) {
           const base = visibleLayers[0];
           const fullFrame = await client.renderFullResolution(
             base.id,
@@ -1356,30 +1389,41 @@ export function usePhotoEditor() {
           return;
         }
 
-        const rendered: CompositeLayerFrame[] = [];
-        for (const layer of visibleLayers) {
-          const frame = await client.renderFullResolution(
-            layer.id,
-            layer.params,
-            layer.textureParams,
-            layer.stylizeParams,
-            layer.cropParams
-          );
-          const rect = computeLayerVisibleRect(
-            layer,
-            doc.fullWidth,
-            doc.fullHeight,
-            false
-          );
-          rendered.push({ frame, rect, opacity: layer.opacity });
-        }
+        const outDims = singleCroppedMode
+          ? resolvePixelCropDimensions(
+              visibleLayers[0].cropParams,
+              visibleLayers[0].metadata.fullWidth,
+              visibleLayers[0].metadata.fullHeight
+            )
+          : { width: doc.fullWidth, height: doc.fullHeight };
 
-        await exportCompositedLayers(
-          rendered,
-          doc.fullWidth,
-          doc.fullHeight,
-          options
+        const compositeSpecs: CompositeExportLayerSpec[] = visibleLayers.map(
+          (layer) => ({
+            layerId: layer.id,
+            params: layer.params,
+            texture: layer.textureParams,
+            stylize: layer.stylizeParams,
+            crop: layer.cropParams,
+            rect: singleCroppedMode
+              ? { left: 0, top: 0, width: 1, height: 1 }
+              : computeLayerVisibleRect(
+                  layer,
+                  doc.fullWidth,
+                  doc.fullHeight,
+                  false
+                ),
+            opacity: layer.opacity,
+            blendMode: layer.blendMode,
+          })
         );
+
+        const compositedFrame = await client.renderCompositeFullResolution(
+          outDims.width,
+          outDims.height,
+          compositeSpecs,
+          options.format === "image/jpeg"
+        );
+        await exportFullResFrame(compositedFrame, options);
       } catch (err) {
         setErrorMessage(
           err instanceof Error ? err.message : "Full-resolution export failed."
@@ -1474,6 +1518,7 @@ export function usePhotoEditor() {
     setDocumentInfo(null);
     setLayers([]);
     setSelectedLayerId(null);
+    setPreviewBlendMode(null);
     setActiveTabState("adjustments");
     setCropToolState("box");
     setPreviewCroppedState(false);
@@ -1492,6 +1537,7 @@ export function usePhotoEditor() {
     layers,
     selectedLayer,
     selectedLayerId,
+    previewBlendMode,
     isSingleLayerCroppedMode,
     params,
     textureParams,
@@ -1525,7 +1571,6 @@ export function usePhotoEditor() {
     dismissError: () => setErrorMessage(null),
     uploadImage,
     addOverlayImage,
-    loadSamplePhoto,
     closeDocument,
     selectLayer,
     toggleLayerVisibility,
@@ -1535,6 +1580,8 @@ export function usePhotoEditor() {
     updateLayerPlacement,
     resetLayerPlacement,
     updateLayerOpacity,
+    updateLayerBlendMode,
+    setLayerBlendModePreview,
     updateParam,
     resetParam,
     updateTextureParam,

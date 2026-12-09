@@ -1,4 +1,6 @@
+import type { BlendMode } from "./blend";
 import type { CropParamsData } from "./crop";
+import type { NormalizedRect } from "./layers";
 import type { StylizeParamsData } from "./stylize";
 import type { TextureParamsData } from "./texture";
 
@@ -83,6 +85,7 @@ export interface EncodeLayerStateInput {
   visible: boolean;
   isBackground: boolean;
   opacity: number;
+  blendMode: BlendMode;
   centerX: number;
   centerY: number;
   scale: number;
@@ -101,6 +104,7 @@ export interface RestoredLayerStatePayload {
   visible: boolean;
   isBackground: boolean;
   opacity: number;
+  blendMode: BlendMode;
   centerX: number;
   centerY: number;
   scale: number;
@@ -108,6 +112,17 @@ export interface RestoredLayerStatePayload {
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
+}
+
+export interface CompositeExportLayerSpec {
+  layerId: string;
+  params: EditParamsData;
+  texture: TextureParamsData;
+  stylize: StylizeParamsData;
+  crop: CropParamsData;
+  rect: NormalizedRect;
+  opacity: number;
+  blendMode: BlendMode;
 }
 
 export type WorkerRequest =
@@ -144,6 +159,14 @@ export type WorkerRequest =
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
+    }
+  | {
+      type: "RENDER_COMPOSITE_FULL";
+      requestId: number;
+      outputWidth: number;
+      outputHeight: number;
+      flattenWhite: boolean;
+      layers: CompositeExportLayerSpec[];
     }
   | {
       type: "ENCODE_SESSION_LAYERS";
@@ -197,6 +220,11 @@ export type WorkerResponse =
       type: "FULL_FRAME";
       requestId: number;
       layerId: string;
+      frame: FramePayload;
+    }
+  | {
+      type: "COMPOSITE_FULL_FRAME";
+      requestId: number;
       frame: FramePayload;
     }
   | {

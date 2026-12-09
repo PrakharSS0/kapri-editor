@@ -6,7 +6,9 @@
 //! - [`crop`]: Free & preset Cropping, central Rotation, and X/Y/Z Translation & Zoom.
 //! - [`clarity`], [`sharpen`], [`vignette`], [`texture`]: Local midtone Clarity, Unsharp Mask, and Vignette.
 //! - [`dither`], [`halftone`], [`palette`], [`pixelate`], [`stylize`]: sRGB Dithering, Color Selection, Pixelation & Print Halftone.
+//! - [`blend`]: Multi-layer Porter-Duff Alpha Compositing, Premultiplied Resampling, and 28 Clip Studio Blending Modes.
 
+pub mod blend;
 pub mod clarity;
 pub mod color;
 pub mod crop;

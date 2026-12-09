@@ -15,6 +15,13 @@ import {
   type CompressionStats,
 } from "../engine/compression";
 import {
+  compositePreviewLayersWasm,
+  ensureMainThreadWasmCompositor,
+  isMainThreadWasmCompositorReady,
+  type PreviewCompositeInputLayer,
+} from "../engine/wasmCompositor";
+import { DEFAULT_BLEND_MODE, type BlendMode } from "../types/blend";
+import {
   hasActiveCropBox,
   resolvePixelCropDimensions,
   type CropParamsData,
@@ -60,6 +67,7 @@ interface CanvasViewportProps {
   documentInfo: DocumentInfo;
   layers: LayerState[];
   selectedLayerId: string | null;
+  previewBlendMode: { layerId: string; mode: BlendMode } | null;
   isSingleLayerCroppedMode: boolean;
   cropTool: CropToolMode;
   lockedPixelRatio: number | null;
@@ -94,6 +102,7 @@ export function CanvasViewport({
   documentInfo,
   layers,
   selectedLayerId,
+  previewBlendMode,
   isSingleLayerCroppedMode,
   cropTool,
   lockedPixelRatio,
@@ -112,8 +121,12 @@ export function CanvasViewport({
   const layerCanvasCacheRef = useRef<
     Map<string, { imageData: ImageData; canvas: HTMLCanvasElement }>
   >(new Map());
+  const compositeBufferRef = useRef<ImageData | null>(null);
   const dragSessionRef = useRef<LayerDragSession | null>(null);
 
+  const [wasmCompositorReady, setWasmCompositorReady] = useState(() =>
+    isMainThreadWasmCompositorReady()
+  );
   const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
   const [isDragOverlay, setIsDragOverlay] = useState(false);
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
@@ -135,10 +148,28 @@ export function CanvasViewport({
       ? layers[0].editedPreview.height
       : documentInfo.previewHeight;
 
+  // Eagerly initialize main-thread Rust WASM LayerCompositor for zero-lag blend previews
+  useEffect(() => {
+    if (wasmCompositorReady) return;
+    let cancelled = false;
+    void ensureMainThreadWasmCompositor()
+      .then(() => {
+        if (!cancelled) {
+          setWasmCompositorReady(true);
+        }
+      })
+      .catch(() => {
+        // Fallback 2D canvas path stays active if WASM init fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wasmCompositorReady]);
+
   // Composite all visible layers bottom-to-top onto the backing HTML5 Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || canvasWidth <= 0 || canvasHeight <= 0) return;
 
     if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
       canvas.width = canvasWidth;
@@ -148,6 +179,86 @@ export function CanvasViewport({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const resolveLayerRect = (
+      layer: LayerState,
+      srcWidth: number,
+      srcHeight: number
+    ): NormalizedRect => {
+      if (singleCroppedOutput) {
+        return { left: 0, top: 0, width: 1, height: 1 };
+      }
+      const expectedCroppedPrev = hasActiveCropBox(layer.cropParams)
+        ? resolvePixelCropDimensions(
+            layer.cropParams,
+            layer.metadata.previewWidth,
+            layer.metadata.previewHeight
+          )
+        : null;
+      const isUncroppedPreviewInFlight =
+        expectedCroppedPrev !== null &&
+        srcWidth === layer.metadata.previewWidth &&
+        srcHeight === layer.metadata.previewHeight &&
+        (expectedCroppedPrev.width !== layer.metadata.previewWidth ||
+          expectedCroppedPrev.height !== layer.metadata.previewHeight);
+
+      const useUncropped =
+        isComparingOriginal ||
+        (showCropOverlay && layer.id === selectedLayerId) ||
+        isUncroppedPreviewInFlight;
+      return computeLayerVisibleRect(
+        layer,
+        documentInfo.fullWidth,
+        documentInfo.fullHeight,
+        useUncropped
+      );
+    };
+
+    // Primary Path: Exact Rust WebAssembly Porter-Duff + 28 Clip Studio Blend Mode Compositor
+    if (wasmCompositorReady) {
+      let targetImgData = compositeBufferRef.current;
+      if (
+        !targetImgData ||
+        targetImgData.width !== canvasWidth ||
+        targetImgData.height !== canvasHeight
+      ) {
+        targetImgData = new ImageData(canvasWidth, canvasHeight);
+        compositeBufferRef.current = targetImgData;
+      }
+
+      const compositeInputs: PreviewCompositeInputLayer[] = [];
+      for (const layer of layers) {
+        if (!layer.visible) continue;
+        const src = isComparingOriginal
+          ? layer.originalPreview
+          : layer.editedPreview;
+        const effectiveOpacity = isComparingOriginal
+          ? 1
+          : clamp(layer.opacity, 0, 1);
+        if (effectiveOpacity <= 0) continue;
+
+        const effectiveBlendMode: BlendMode = isComparingOriginal
+          ? DEFAULT_BLEND_MODE
+          : previewBlendMode && previewBlendMode.layerId === layer.id
+            ? previewBlendMode.mode
+            : (layer.blendMode ?? DEFAULT_BLEND_MODE);
+
+        compositeInputs.push({
+          imageData: src.imageData,
+          width: src.width,
+          height: src.height,
+          rect: resolveLayerRect(layer, src.width, src.height),
+          opacity: effectiveOpacity,
+          blendMode: effectiveBlendMode,
+        });
+      }
+
+      if (compositePreviewLayersWasm(compositeInputs, targetImgData)) {
+        ctx.putImageData(targetImgData, 0, 0);
+        return;
+      }
+    }
+
+    // Boot Fallback (first ~5 ms while WASM module compiles)
     const cache = layerCanvasCacheRef.current;
     const activeIds = new Set(layers.map((l) => l.id));
     for (const cachedId of cache.keys()) {
@@ -190,42 +301,14 @@ export function CanvasViewport({
       }
 
       ctx.globalAlpha = isComparingOriginal ? 1 : clamp(layer.opacity, 0, 1);
-
-      if (singleCroppedOutput) {
-        ctx.drawImage(entry.canvas, 0, 0, canvas.width, canvas.height);
-      } else {
-        const expectedCroppedPrev = hasActiveCropBox(layer.cropParams)
-          ? resolvePixelCropDimensions(
-              layer.cropParams,
-              layer.metadata.previewWidth,
-              layer.metadata.previewHeight
-            )
-          : null;
-        const isUncroppedPreviewInFlight =
-          expectedCroppedPrev !== null &&
-          src.width === layer.metadata.previewWidth &&
-          src.height === layer.metadata.previewHeight &&
-          (expectedCroppedPrev.width !== layer.metadata.previewWidth ||
-            expectedCroppedPrev.height !== layer.metadata.previewHeight);
-
-        const useUncropped =
-          isComparingOriginal ||
-          (showCropOverlay && layer.id === selectedLayerId) ||
-          isUncroppedPreviewInFlight;
-        const rect = computeLayerVisibleRect(
-          layer,
-          documentInfo.fullWidth,
-          documentInfo.fullHeight,
-          useUncropped
-        );
-        ctx.drawImage(
-          entry.canvas,
-          rect.left * canvas.width,
-          rect.top * canvas.height,
-          rect.width * canvas.width,
-          rect.height * canvas.height
-        );
-      }
+      const rect = resolveLayerRect(layer, src.width, src.height);
+      ctx.drawImage(
+        entry.canvas,
+        rect.left * canvas.width,
+        rect.top * canvas.height,
+        rect.width * canvas.width,
+        rect.height * canvas.height
+      );
     }
     ctx.globalAlpha = 1;
   }, [
@@ -235,9 +318,11 @@ export function CanvasViewport({
     documentInfo.fullWidth,
     isComparingOriginal,
     layers,
+    previewBlendMode,
     selectedLayerId,
     showCropOverlay,
     singleCroppedOutput,
+    wasmCompositorReady,
   ]);
 
   // Reset zoom to fit only when a brand-new base document is loaded

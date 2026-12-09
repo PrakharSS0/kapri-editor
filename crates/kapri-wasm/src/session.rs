@@ -1,23 +1,31 @@
 //! Binary WebAssembly persistence codecs for local browser session storage.
 //!
 //! Provides two deterministic, CRC32-verified little-endian binary formats executed inside WASM:
-//! - `"KPRI"` (`VERSION = 1`): Compact per-layer non-destructive edit state (`145 + 8*N` bytes)
-//!   packing placement, opacity, visibility, `EditParams`, `TextureParams`, `StylizeParams`,
-//!   `CropParams`, and freeform polygon vertices.
+//! - `"KPRI"` (`VERSION = 2`, backwards-compatible decoder for `VERSION = 1`): Compact per-layer
+//!   non-destructive edit state (`146 + 8*N` bytes) packing placement, opacity, blend mode, visibility,
+//!   `EditParams`, `TextureParams`, `StylizeParams`, `CropParams`, and freeform polygon vertices.
 //! - `"KPIM"` (`VERSION = 1`): Integrity-checked binary image asset container packing a layer's
 //!   encoded source image bytes alongside its filename, MIME type, and dimensions.
 
 use crate::effects::{
-    crop::CropParams, stylize::StylizeParams, texture::TextureParams, tone::EditParams,
+    blend::{sanitize_blend_mode, BLEND_NORMAL},
+    crop::CropParams,
+    stylize::StylizeParams,
+    texture::TextureParams,
+    tone::EditParams,
 };
 use wasm_bindgen::prelude::*;
 
 const STATE_MAGIC: [u8; 4] = *b"KPRI";
 const ASSET_MAGIC: [u8; 4] = *b"KPIM";
-const CODEC_VERSION: u8 = 1;
+const LEGACY_STATE_VERSION_V1: u8 = 1;
+const STATE_CODEC_VERSION: u8 = 2;
+const ASSET_CODEC_VERSION: u8 = 1;
 
-/// Fixed byte size of a `"KPRI"` v1 record with `0` polygon vertices (including 4-byte CRC32).
-const STATE_BASE_LEN: usize = 145;
+/// Fixed byte size of a legacy `"KPRI"` v1 record with `0` polygon vertices (including 4-byte CRC32).
+const STATE_BASE_LEN_V1: usize = 145;
+/// Fixed byte size of a `"KPRI"` v2 record with `0` polygon vertices (including `blend_mode` + 4-byte CRC32).
+const STATE_BASE_LEN_V2: usize = 146;
 const MAX_POLYGON_VERTICES: usize = 4096;
 const MAX_METADATA_STR_BYTES: usize = 4096;
 const MAX_ASSET_IMAGE_BYTES: usize = 256 * 1024 * 1024; // 256 MiB safety ceiling
@@ -106,6 +114,7 @@ pub struct DecodedLayerState {
     visible: bool,
     is_background: bool,
     opacity: f32,
+    blend_mode: u8,
     center_x: f32,
     center_y: f32,
     scale: f32,
@@ -131,6 +140,10 @@ impl DecodedLayerState {
 
     pub fn opacity(&self) -> f32 {
         self.opacity
+    }
+
+    pub fn blend_mode(&self) -> u8 {
+        self.blend_mode
     }
 
     pub fn center_x(&self) -> f32 {
@@ -186,6 +199,7 @@ pub fn encode_layer_state(
     visible: bool,
     is_background: bool,
     opacity: f32,
+    blend_mode: u8,
     center_x: f32,
     center_y: f32,
     scale: f32,
@@ -237,18 +251,20 @@ pub fn encode_layer_state(
     }
 
     let safe_opacity = sanitize_finite(opacity, 1.0).clamp(0.0, 1.0);
+    let safe_blend_mode = sanitize_blend_mode(blend_mode);
     let safe_cx = sanitize_finite(center_x, 0.5).clamp(-4.0, 5.0);
     let safe_cy = sanitize_finite(center_y, 0.5).clamp(-4.0, 5.0);
     let safe_scale = sanitize_finite(scale, 1.0).clamp(0.01, 20.0);
 
     let vertex_count = clean_vertices.len() as u16;
-    let total_len = STATE_BASE_LEN + clean_vertices.len() * 8;
+    let total_len = STATE_BASE_LEN_V2 + clean_vertices.len() * 8;
     let mut out = Vec::with_capacity(total_len);
 
-    // Header (6 bytes)
+    // Header (7 bytes in v2)
     out.extend_from_slice(&STATE_MAGIC);
-    out.push(CODEC_VERSION);
+    out.push(STATE_CODEC_VERSION);
     out.push(flags);
+    out.push(safe_blend_mode);
 
     // Layer placement & opacity (16 bytes)
     out.extend_from_slice(&safe_opacity.to_le_bytes());
@@ -311,7 +327,7 @@ pub fn encode_layer_state(
 }
 
 fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static str> {
-    if bytes.len() < STATE_BASE_LEN {
+    if bytes.len() < STATE_BASE_LEN_V1 {
         return Err("Persisted layer state buffer is shorter than minimum KPRI header.");
     }
 
@@ -334,11 +350,19 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     }
 
     let version = r.read_u8()?;
-    if version != CODEC_VERSION {
+    if version != LEGACY_STATE_VERSION_V1 && version != STATE_CODEC_VERSION {
         return Err("Unsupported KPRI binary format version.");
+    }
+    if version == STATE_CODEC_VERSION && bytes.len() < STATE_BASE_LEN_V2 {
+        return Err("Persisted KPRI v2 layer state buffer is truncated.");
     }
 
     let flags = r.read_u8()?;
+    let blend_mode = if version >= STATE_CODEC_VERSION {
+        sanitize_blend_mode(r.read_u8()?)
+    } else {
+        BLEND_NORMAL
+    };
     let visible = (flags & FLAG_VISIBLE) != 0;
     let is_background = (flags & FLAG_IS_BACKGROUND) != 0;
     let edit_invert = (flags & FLAG_EDIT_INVERT) != 0;
@@ -440,6 +464,7 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
         visible,
         is_background,
         opacity,
+        blend_mode,
         center_x,
         center_y,
         scale,
@@ -536,7 +561,7 @@ fn pack_image_asset_inner(
 
     let mut out = Vec::with_capacity(total_len);
     out.extend_from_slice(&ASSET_MAGIC);
-    out.push(CODEC_VERSION);
+    out.push(ASSET_CODEC_VERSION);
     out.extend_from_slice(&full_width.to_le_bytes());
     out.extend_from_slice(&full_height.to_le_bytes());
     out.extend_from_slice(&(safe_name.len() as u16).to_le_bytes());
@@ -593,7 +618,7 @@ fn unpack_image_asset_inner(container_bytes: &[u8]) -> Result<UnpackedImageAsset
         return Err("Invalid KPIM magic bytes.");
     }
     let version = r.read_u8()?;
-    if version != CODEC_VERSION {
+    if version != ASSET_CODEC_VERSION {
         return Err("Unsupported KPIM binary container version.");
     }
 
@@ -653,15 +678,16 @@ mod tests {
         crop.set_free_crop_polygon(&poly_flat, true, false);
 
         let encoded = encode_layer_state(
-            false, false, 0.72, 0.35, 0.65, 0.55, &edit, &texture, &stylize, &crop, &poly_flat,
+            false, false, 0.72, 13, 0.35, 0.65, 0.55, &edit, &texture, &stylize, &crop, &poly_flat,
             true, true, false,
         );
-        assert_eq!(encoded.len(), STATE_BASE_LEN + 4 * 8);
+        assert_eq!(encoded.len(), STATE_BASE_LEN_V2 + 4 * 8);
 
         let decoded = decode_layer_state_inner(&encoded).expect("valid KPRI state should decode");
         assert!(!decoded.visible());
         assert!(!decoded.is_background());
         assert!((decoded.opacity() - 0.72).abs() < 1e-6);
+        assert_eq!(decoded.blend_mode(), 13);
         assert!((decoded.center_x() - 0.35).abs() < 1e-6);
         assert!((decoded.center_y() - 0.65).abs() < 1e-6);
         assert!((decoded.scale() - 0.55).abs() < 1e-6);
@@ -684,7 +710,7 @@ mod tests {
         let draft_pts = [0.25_f32, 0.3, 0.7, 0.6]; // 2 vertices, not yet closed
 
         let encoded = encode_layer_state(
-            true, true, 1.0, 0.5, 0.5, 1.0, &edit, &texture, &stylize, &crop, &draft_pts, false,
+            true, true, 1.0, 0, 0.5, 0.5, 1.0, &edit, &texture, &stylize, &crop, &draft_pts, false,
             false, true,
         );
         let decoded = decode_layer_state_inner(&encoded).expect("draft polygon state must decode");
@@ -703,6 +729,7 @@ mod tests {
             true,
             true,
             1.0,
+            2,
             0.5,
             0.5,
             1.0,
@@ -725,6 +752,42 @@ mod tests {
         assert!(decode_layer_state_inner(&encoded[..encoded.len() - 1]).is_err());
         assert!(decode_layer_state_inner(&encoded[..10]).is_err());
         assert!(decode_layer_state_inner(&[]).is_err());
+    }
+
+    #[test]
+    fn legacy_kpri_v1_buffer_decodes_seamlessly_with_normal_blend_mode() {
+        let v2 = encode_layer_state(
+            true,
+            false,
+            0.85,
+            13,
+            0.4,
+            0.6,
+            0.75,
+            &EditParams::default(),
+            &TextureParams::neutral(),
+            &StylizeParams::neutral(),
+            &CropParams::neutral(),
+            &[],
+            false,
+            false,
+            true,
+        );
+        // Strip byte 6 (`blend_mode`) and downgrade version byte 4 to `1`, recomputing CRC32
+        let mut v1_payload = Vec::with_capacity(STATE_BASE_LEN_V1);
+        v1_payload.extend_from_slice(&v2[0..4]); // "KPRI"
+        v1_payload.push(LEGACY_STATE_VERSION_V1);
+        v1_payload.push(v2[5]); // flags
+        v1_payload.extend_from_slice(&v2[7..v2.len() - 4]); // body without blend_mode or old crc
+        let crc = crc32_ieee(&v1_payload);
+        v1_payload.extend_from_slice(&crc.to_le_bytes());
+        assert_eq!(v1_payload.len(), STATE_BASE_LEN_V1);
+
+        let decoded =
+            decode_layer_state_inner(&v1_payload).expect("legacy KPRI v1 record should decode");
+        assert_eq!(decoded.blend_mode(), BLEND_NORMAL);
+        assert!((decoded.opacity() - 0.85).abs() < 1e-6);
+        assert!((decoded.center_x() - 0.4).abs() < 1e-6);
     }
 
     #[test]

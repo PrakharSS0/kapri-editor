@@ -3,6 +3,7 @@
 import init, {
   CropParams,
   EditParams,
+  LayerCompositor,
   PhotoEditorEngine,
   StylizeParams,
   TextureParams,
@@ -13,6 +14,7 @@ import init, {
   type InitOutput,
 } from "../wasm/pkg/kapri_wasm.js";
 import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
+import { blendModeToCode, codeToBlendMode } from "../types/blend";
 import type { CropParamsData, NormalizedPoint } from "../types/crop";
 import {
   codeToColorSelection,
@@ -37,7 +39,15 @@ const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let wasmInstance: InitOutput | null = null;
 let wasmInitPromise: Promise<InitOutput> | null = null;
+let workerCompositor: LayerCompositor | null = null;
 const engines = new Map<string, PhotoEditorEngine>();
+
+function getWorkerCompositor(): LayerCompositor {
+  if (!workerCompositor) {
+    workerCompositor = new LayerCompositor();
+  }
+  return workerCompositor;
+}
 
 function ensureWasmInitialized(): Promise<InitOutput> {
   if (wasmInstance) {
@@ -257,6 +267,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
               layer.visible,
               layer.isBackground,
               layer.opacity,
+              blendModeToCode(layer.blendMode),
               layer.centerX,
               layer.centerY,
               layer.scale,
@@ -365,6 +376,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
               visible: decoded.visible(),
               isBackground: decoded.is_background(),
               opacity: decoded.opacity(),
+              blendMode: codeToBlendMode(decoded.blend_mode()),
               centerX: decoded.center_x(),
               centerY: decoded.center_y(),
               scale: decoded.scale(),
@@ -596,6 +608,81 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             type: "FULL_FRAME",
             requestId: msg.requestId,
             layerId: msg.layerId,
+            frame,
+          },
+          [frame.buffer]
+        );
+        return;
+      }
+
+      case "RENDER_COMPOSITE_FULL": {
+        const t0 = performance.now();
+        const outW = Math.max(1, Math.round(msg.outputWidth));
+        const outH = Math.max(1, Math.round(msg.outputHeight));
+        const compositor = getWorkerCompositor();
+        compositor.begin_frame(outW, outH);
+
+        for (const item of msg.layers) {
+          const clampedOpacity = Math.min(1, Math.max(0, item.opacity));
+          if (clampedOpacity <= 0) {
+            continue;
+          }
+          const eng = engines.get(item.layerId);
+          if (!eng) {
+            throw new Error(`Layer "${item.layerId}" is not loaded in the WASM engine.`);
+          }
+
+          const wasmEdit = buildWasmEditParams(item.params);
+          const wasmTexture = buildWasmTextureParams(item.texture);
+          const wasmStylize = buildWasmStylizeParams(item.stylize);
+          const wasmCrop = buildWasmCropParams(item.crop);
+          try {
+            eng.render_full(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
+          } finally {
+            wasmEdit.free();
+            wasmTexture.free();
+            wasmStylize.free();
+            wasmCrop.free();
+          }
+
+          // Copy rendered full-res layer slice so WASM linear memory borrows never alias
+          const layerView = new Uint8Array(
+            wasm.memory.buffer,
+            eng.full_rgba_ptr(),
+            eng.full_rgba_len()
+          );
+          const layerCopy = new Uint8Array(layerView);
+          compositor.composite_layer(
+            layerCopy,
+            eng.full_out_width(),
+            eng.full_out_height(),
+            item.rect.left,
+            item.rect.top,
+            item.rect.width,
+            item.rect.height,
+            clampedOpacity,
+            blendModeToCode(item.blendMode)
+          );
+        }
+
+        if (msg.flattenWhite) {
+          compositor.flatten_onto_solid_rgb(255, 255, 255);
+        }
+
+        const elapsed = performance.now() - t0;
+        const frame = copyFrameFromWasmMemory(
+          wasm.memory,
+          compositor.rgba_ptr(),
+          compositor.rgba_len(),
+          compositor.width(),
+          compositor.height(),
+          elapsed
+        );
+
+        postWorkerMessage(
+          {
+            type: "COMPOSITE_FULL_FRAME",
+            requestId: msg.requestId,
             frame,
           },
           [frame.buffer]
