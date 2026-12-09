@@ -38,6 +38,8 @@ export function App() {
     showInteractiveCropOverlay,
     lastRenderMs,
     isLoadingImage,
+    isRestoringSession,
+    isSessionSaved,
     isAddingLayer,
     isExporting,
     isComparingOriginal,
@@ -48,6 +50,7 @@ export function App() {
     uploadImage,
     addOverlayImage,
     loadSamplePhoto,
+    closeDocument,
     selectLayer,
     toggleLayerVisibility,
     moveLayerUp,
@@ -126,10 +129,12 @@ export function App() {
         isLoadingImage={isLoadingImage}
         isAddingLayer={isAddingLayer}
         isExporting={isExporting}
+        isSessionSaved={isSessionSaved}
         onSelectFile={uploadImage}
         onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
+        onCloseDocument={closeDocument}
         onOpenExport={() => setIsExportDialogOpen(true)}
       />
 
@@ -228,6 +233,7 @@ export function App() {
         <main className="flex-1 min-h-0 flex overflow-hidden">
           <DropZone
             isLoading={isLoadingImage}
+            isRestoringSession={isRestoringSession}
             onSelectFile={uploadImage}
             onLoadSample={loadSamplePhoto}
           />

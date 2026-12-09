@@ -78,6 +78,38 @@ export interface ExportOptions {
   fileName: string;
 }
 
+export interface EncodeLayerStateInput {
+  layerId: string;
+  visible: boolean;
+  isBackground: boolean;
+  opacity: number;
+  centerX: number;
+  centerY: number;
+  scale: number;
+  params: EditParamsData;
+  texture: TextureParamsData;
+  stylize: StylizeParamsData;
+  crop: CropParamsData;
+}
+
+export interface EncodedLayerStateItem {
+  layerId: string;
+  stateBuffer: ArrayBuffer;
+}
+
+export interface RestoredLayerStatePayload {
+  visible: boolean;
+  isBackground: boolean;
+  opacity: number;
+  centerX: number;
+  centerY: number;
+  scale: number;
+  params: EditParamsData;
+  texture: TextureParamsData;
+  stylize: StylizeParamsData;
+  crop: CropParamsData;
+}
+
 export type WorkerRequest =
   | {
       type: "INIT_LAYER";
@@ -92,6 +124,9 @@ export type WorkerRequest =
   | {
       type: "REMOVE_LAYER";
       layerId: string;
+    }
+  | {
+      type: "CLEAR_ALL_LAYERS";
     }
   | {
       type: "RENDER_PREVIEW";
@@ -109,6 +144,37 @@ export type WorkerRequest =
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
+    }
+  | {
+      type: "ENCODE_SESSION_LAYERS";
+      requestId: number;
+      layers: EncodeLayerStateInput[];
+    }
+  | {
+      type: "PACK_LAYER_ASSET";
+      requestId: number;
+      fileName: string;
+      mimeType: string;
+      fullWidth: number;
+      fullHeight: number;
+      encodedBuffer: ArrayBuffer;
+    }
+  | {
+      type: "UNPACK_LAYER_ASSET";
+      requestId: number;
+      containerBuffer: ArrayBuffer;
+    }
+  | {
+      type: "RESTORE_LAYER_FROM_WASM";
+      requestId: number;
+      layerId: string;
+      clearExisting: boolean;
+      rgbaBuffer: ArrayBuffer;
+      width: number;
+      height: number;
+      maxPreviewDim: number;
+      stateBuffer: ArrayBuffer;
+      suppressCropFraming: boolean;
     };
 
 export type WorkerResponse =
@@ -132,6 +198,37 @@ export type WorkerResponse =
       requestId: number;
       layerId: string;
       frame: FramePayload;
+    }
+  | {
+      type: "SESSION_LAYERS_ENCODED";
+      requestId: number;
+      layers: EncodedLayerStateItem[];
+    }
+  | {
+      type: "LAYER_ASSET_PACKED";
+      requestId: number;
+      containerBuffer: ArrayBuffer;
+    }
+  | {
+      type: "LAYER_ASSET_UNPACKED";
+      requestId: number;
+      fileName: string;
+      mimeType: string;
+      fullWidth: number;
+      fullHeight: number;
+      encodedBuffer: ArrayBuffer;
+    }
+  | {
+      type: "LAYER_RESTORED";
+      requestId: number;
+      layerId: string;
+      fullWidth: number;
+      fullHeight: number;
+      previewWidth: number;
+      previewHeight: number;
+      originalFrame: FramePayload;
+      editedFrame: FramePayload;
+      decodedState: RestoredLayerStatePayload;
     }
   | {
       type: "WORKER_ERROR";

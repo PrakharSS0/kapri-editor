@@ -618,7 +618,13 @@ mod tests {
 
         let mut alpha = Image::<f32, 1>::from_size_val(src_size, 1.0)?;
         let mut scratch = PolygonMaskScratch::new();
-        apply_polygon_mask(&mut alpha, &crop_inside_mask, src_size, rect_full, &mut scratch);
+        apply_polygon_mask(
+            &mut alpha,
+            &crop_inside_mask,
+            src_size,
+            rect_full,
+            &mut scratch,
+        );
         assert_eq!(
             alpha.as_slice(),
             &[
@@ -644,7 +650,13 @@ mod tests {
         );
 
         let mut alpha_inv = Image::<f32, 1>::from_size_val(src_size, 1.0)?;
-        apply_polygon_mask(&mut alpha_inv, &crop_outside, src_size, rect_outside, &mut scratch);
+        apply_polygon_mask(
+            &mut alpha_inv,
+            &crop_outside,
+            src_size,
+            rect_outside,
+            &mut scratch,
+        );
         assert_eq!(
             alpha_inv.as_slice(),
             &[

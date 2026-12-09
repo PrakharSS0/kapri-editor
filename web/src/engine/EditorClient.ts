@@ -3,7 +3,10 @@ import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
+  EncodeLayerStateInput,
+  EncodedLayerStateItem,
   FramePayload,
+  RestoredLayerStatePayload,
   WorkerRequest,
   WorkerResponse,
 } from "../types/editor";
@@ -15,6 +18,25 @@ export interface LoadedEngineInfo {
   previewWidth: number;
   previewHeight: number;
   initialFrame: FramePayload;
+}
+
+export interface UnpackedLayerAssetInfo {
+  fileName: string;
+  mimeType: string;
+  fullWidth: number;
+  fullHeight: number;
+  encodedBuffer: ArrayBuffer;
+}
+
+export interface RestoredEngineLayerInfo {
+  layerId: string;
+  fullWidth: number;
+  fullHeight: number;
+  previewWidth: number;
+  previewHeight: number;
+  originalFrame: FramePayload;
+  editedFrame: FramePayload;
+  decodedState: RestoredLayerStatePayload;
 }
 
 interface PendingRpc<T> {
@@ -43,6 +65,10 @@ export class EditorClient {
 
   private pendingLoads = new Map<number, PendingRpc<LoadedEngineInfo>>();
   private pendingExports = new Map<number, PendingRpc<FramePayload>>();
+  private pendingEncodes = new Map<number, PendingRpc<EncodedLayerStateItem[]>>();
+  private pendingPacks = new Map<number, PendingRpc<ArrayBuffer>>();
+  private pendingUnpacks = new Map<number, PendingRpc<UnpackedLayerAssetInfo>>();
+  private pendingRestores = new Map<number, PendingRpc<RestoredEngineLayerInfo>>();
 
   private onPreviewFrame: (layerId: string, frame: FramePayload) => void;
   private onAsyncError: (message: string) => void;
@@ -117,6 +143,130 @@ export class EditorClient {
   }
 
   /**
+   * Free all active WASM layer engines when closing the current project.
+   */
+  public clearAllLayers(): void {
+    this.pendingPreviewJobs.clear();
+    this.isPreviewBusy = false;
+    const msg: WorkerRequest = {
+      type: "CLEAR_ALL_LAYERS",
+    };
+    this.worker.postMessage(msg);
+  }
+
+  /**
+   * Pack each layer's current non-destructive edit state into a CRC32-verified `"KPRI"` WASM binary buffer.
+   */
+  public encodeSessionLayers(
+    layers: EncodeLayerStateInput[]
+  ): Promise<EncodedLayerStateItem[]> {
+    const requestId = this.nextRequestId++;
+    return new Promise<EncodedLayerStateItem[]>((resolve, reject) => {
+      this.pendingEncodes.set(requestId, { resolve, reject });
+      const msg: WorkerRequest = {
+        type: "ENCODE_SESSION_LAYERS",
+        requestId,
+        layers: layers.map((l) => ({
+          ...l,
+          params: { ...l.params },
+          texture: { ...l.texture },
+          stylize: { ...l.stylize },
+          crop: cloneCropParams(l.crop),
+        })),
+      };
+      this.worker.postMessage(msg);
+    });
+  }
+
+  /**
+   * Pack a layer's source image bytes and metadata into a CRC32-verified `"KPIM"` WASM binary container.
+   */
+  public packLayerAsset(
+    fileName: string,
+    mimeType: string,
+    fullWidth: number,
+    fullHeight: number,
+    encodedBuffer: ArrayBuffer
+  ): Promise<ArrayBuffer> {
+    const requestId = this.nextRequestId++;
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      this.pendingPacks.set(requestId, { resolve, reject });
+      const msg: WorkerRequest = {
+        type: "PACK_LAYER_ASSET",
+        requestId,
+        fileName,
+        mimeType,
+        fullWidth,
+        fullHeight,
+        encodedBuffer,
+      };
+      this.worker.postMessage(msg, [encodedBuffer]);
+    });
+  }
+
+  /**
+   * Verify and unpack a persisted `"KPIM"` WASM binary image container.
+   */
+  public unpackLayerAsset(
+    containerBuffer: ArrayBuffer
+  ): Promise<UnpackedLayerAssetInfo> {
+    const requestId = this.nextRequestId++;
+    return new Promise<UnpackedLayerAssetInfo>((resolve, reject) => {
+      this.pendingUnpacks.set(requestId, { resolve, reject });
+      const msg: WorkerRequest = {
+        type: "UNPACK_LAYER_ASSET",
+        requestId,
+        containerBuffer,
+      };
+      this.worker.postMessage(msg, [containerBuffer]);
+    });
+  }
+
+  /**
+   * Initialize a layer's `PhotoEditorEngine` and render its restored preview directly from
+   * a persisted `"KPRI"` WASM binary buffer.
+   */
+  public restoreLayerFromWasm(
+    layerId: string,
+    rgbaBuffer: ArrayBuffer,
+    width: number,
+    height: number,
+    stateBuffer: ArrayBuffer,
+    options?: {
+      clearExisting?: boolean;
+      maxPreviewDim?: number;
+      suppressCropFraming?: boolean;
+    }
+  ): Promise<RestoredEngineLayerInfo> {
+    const requestId = this.nextRequestId++;
+    const clearExisting = options?.clearExisting ?? false;
+    const maxPreviewDim = options?.maxPreviewDim ?? 1280;
+    const suppressCropFraming = options?.suppressCropFraming ?? false;
+
+    if (clearExisting) {
+      this.pendingPreviewJobs.clear();
+      this.isPreviewBusy = false;
+    }
+
+    return new Promise<RestoredEngineLayerInfo>((resolve, reject) => {
+      this.pendingRestores.set(requestId, { resolve, reject });
+      const msg: WorkerRequest = {
+        type: "RESTORE_LAYER_FROM_WASM",
+        requestId,
+        layerId,
+        clearExisting,
+        rgbaBuffer,
+        width,
+        height,
+        maxPreviewDim,
+        stateBuffer,
+        suppressCropFraming,
+      };
+      this.worker.postMessage(msg, [rgbaBuffer, stateBuffer]);
+    });
+  }
+
+  /**
    * Coalesced per-layer preview request: while the Worker is computing frame N, rapid slider moves
    * overwrite that layer's entry in `pendingPreviewJobs` so frame N+1 renders only the latest state.
    */
@@ -176,14 +326,19 @@ export class EditorClient {
   }
 
   public dispose(): void {
-    for (const rpc of this.pendingLoads.values()) {
-      rpc.reject(new Error("Editor client disposed."));
-    }
-    for (const rpc of this.pendingExports.values()) {
-      rpc.reject(new Error("Editor client disposed."));
-    }
+    const err = new Error("Editor client disposed.");
+    for (const rpc of this.pendingLoads.values()) rpc.reject(err);
+    for (const rpc of this.pendingExports.values()) rpc.reject(err);
+    for (const rpc of this.pendingEncodes.values()) rpc.reject(err);
+    for (const rpc of this.pendingPacks.values()) rpc.reject(err);
+    for (const rpc of this.pendingUnpacks.values()) rpc.reject(err);
+    for (const rpc of this.pendingRestores.values()) rpc.reject(err);
     this.pendingLoads.clear();
     this.pendingExports.clear();
+    this.pendingEncodes.clear();
+    this.pendingPacks.clear();
+    this.pendingUnpacks.clear();
+    this.pendingRestores.clear();
     this.worker.terminate();
   }
 
@@ -233,20 +388,76 @@ export class EditorClient {
         return;
       }
 
+      case "SESSION_LAYERS_ENCODED": {
+        const rpc = this.pendingEncodes.get(msg.requestId);
+        if (rpc) {
+          this.pendingEncodes.delete(msg.requestId);
+          rpc.resolve(msg.layers);
+        }
+        return;
+      }
+
+      case "LAYER_ASSET_PACKED": {
+        const rpc = this.pendingPacks.get(msg.requestId);
+        if (rpc) {
+          this.pendingPacks.delete(msg.requestId);
+          rpc.resolve(msg.containerBuffer);
+        }
+        return;
+      }
+
+      case "LAYER_ASSET_UNPACKED": {
+        const rpc = this.pendingUnpacks.get(msg.requestId);
+        if (rpc) {
+          this.pendingUnpacks.delete(msg.requestId);
+          rpc.resolve({
+            fileName: msg.fileName,
+            mimeType: msg.mimeType,
+            fullWidth: msg.fullWidth,
+            fullHeight: msg.fullHeight,
+            encodedBuffer: msg.encodedBuffer,
+          });
+        }
+        return;
+      }
+
+      case "LAYER_RESTORED": {
+        const rpc = this.pendingRestores.get(msg.requestId);
+        if (rpc) {
+          this.pendingRestores.delete(msg.requestId);
+          rpc.resolve({
+            layerId: msg.layerId,
+            fullWidth: msg.fullWidth,
+            fullHeight: msg.fullHeight,
+            previewWidth: msg.previewWidth,
+            previewHeight: msg.previewHeight,
+            originalFrame: msg.originalFrame,
+            editedFrame: msg.editedFrame,
+            decodedState: msg.decodedState,
+          });
+        }
+        return;
+      }
+
       case "WORKER_ERROR": {
         this.isPreviewBusy = false;
         if (msg.requestId !== undefined) {
-          const loadRpc = this.pendingLoads.get(msg.requestId);
-          if (loadRpc) {
-            this.pendingLoads.delete(msg.requestId);
-            loadRpc.reject(new Error(msg.message));
-            return;
-          }
-          const exportRpc = this.pendingExports.get(msg.requestId);
-          if (exportRpc) {
-            this.pendingExports.delete(msg.requestId);
-            exportRpc.reject(new Error(msg.message));
-            return;
+          const error = new Error(msg.message);
+          const maps: Array<Map<number, PendingRpc<never>>> = [
+            this.pendingLoads as unknown as Map<number, PendingRpc<never>>,
+            this.pendingExports as unknown as Map<number, PendingRpc<never>>,
+            this.pendingEncodes as unknown as Map<number, PendingRpc<never>>,
+            this.pendingPacks as unknown as Map<number, PendingRpc<never>>,
+            this.pendingUnpacks as unknown as Map<number, PendingRpc<never>>,
+            this.pendingRestores as unknown as Map<number, PendingRpc<never>>,
+          ];
+          for (const map of maps) {
+            const rpc = map.get(msg.requestId);
+            if (rpc) {
+              map.delete(msg.requestId);
+              rpc.reject(error);
+              return;
+            }
           }
         }
         this.onAsyncError(msg.message);

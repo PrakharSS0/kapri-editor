@@ -6,11 +6,18 @@ import init, {
   PhotoEditorEngine,
   StylizeParams,
   TextureParams,
+  decode_layer_state,
+  encode_layer_state,
+  pack_image_asset,
+  unpack_image_asset,
   type InitOutput,
 } from "../wasm/pkg/kapri_wasm.js";
 import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
-import type { CropParamsData } from "../types/crop";
+import type { CropParamsData, NormalizedPoint } from "../types/crop";
 import {
+  codeToColorSelection,
+  codeToDitherMode,
+  codeToHalftoneMode,
   colorSelectionToCode,
   ditherModeToCode,
   halftoneModeToCode,
@@ -19,7 +26,9 @@ import {
 import type { TextureParamsData } from "../types/texture";
 import type {
   EditParamsData,
+  EncodedLayerStateItem,
   FramePayload,
+  RestoredLayerStatePayload,
   WorkerRequest,
   WorkerResponse,
 } from "../types/editor";
@@ -130,6 +139,31 @@ function copyFrameFromWasmMemory(
   };
 }
 
+function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer as ArrayBuffer;
+  }
+  return bytes.slice().buffer;
+}
+
+function flattenPolygonPoints(points: readonly NormalizedPoint[]): Float32Array {
+  const flat = new Float32Array(points.length * 2);
+  for (let i = 0; i < points.length; i++) {
+    flat[i * 2] = points[i].x;
+    flat[i * 2 + 1] = points[i].y;
+  }
+  return flat;
+}
+
+function unflattenPolygonPoints(flat: Float32Array): NormalizedPoint[] {
+  const count = Math.floor(flat.length / 2);
+  const pts: NormalizedPoint[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    pts[i] = { x: flat[i * 2], y: flat[i * 2 + 1] };
+  }
+  return pts;
+}
+
 function postWorkerMessage(msg: WorkerResponse, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
 }
@@ -195,6 +229,299 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         if (existing) {
           existing.free();
           engines.delete(msg.layerId);
+        }
+        return;
+      }
+
+      case "CLEAR_ALL_LAYERS": {
+        for (const eng of engines.values()) {
+          eng.free();
+        }
+        engines.clear();
+        return;
+      }
+
+      case "ENCODE_SESSION_LAYERS": {
+        const encodedLayers: EncodedLayerStateItem[] = [];
+        const transferList: Transferable[] = [];
+
+        for (const layer of msg.layers) {
+          const wasmEdit = buildWasmEditParams(layer.params);
+          const wasmTexture = buildWasmTextureParams(layer.texture);
+          const wasmStylize = buildWasmStylizeParams(layer.stylize);
+          const wasmCrop = buildWasmCropParams(layer.crop);
+          const rawPoly = flattenPolygonPoints(layer.crop.freeCropPoints);
+          let encodedBytes: Uint8Array;
+          try {
+            encodedBytes = encode_layer_state(
+              layer.visible,
+              layer.isBackground,
+              layer.opacity,
+              layer.centerX,
+              layer.centerY,
+              layer.scale,
+              wasmEdit,
+              wasmTexture,
+              wasmStylize,
+              wasmCrop,
+              rawPoly,
+              layer.crop.freeCropClosed,
+              layer.crop.freeCropMode === "outside",
+              layer.crop.freeCropTrimBounds
+            );
+          } finally {
+            wasmEdit.free();
+            wasmTexture.free();
+            wasmStylize.free();
+            wasmCrop.free();
+          }
+
+          const stateBuffer = toOwnedArrayBuffer(encodedBytes);
+          encodedLayers.push({ layerId: layer.layerId, stateBuffer });
+          transferList.push(stateBuffer);
+        }
+
+        postWorkerMessage(
+          {
+            type: "SESSION_LAYERS_ENCODED",
+            requestId: msg.requestId,
+            layers: encodedLayers,
+          },
+          transferList
+        );
+        return;
+      }
+
+      case "PACK_LAYER_ASSET": {
+        const packed = pack_image_asset(
+          msg.fileName,
+          msg.mimeType,
+          msg.fullWidth,
+          msg.fullHeight,
+          new Uint8Array(msg.encodedBuffer)
+        );
+        const containerBuffer = toOwnedArrayBuffer(packed);
+        postWorkerMessage(
+          {
+            type: "LAYER_ASSET_PACKED",
+            requestId: msg.requestId,
+            containerBuffer,
+          },
+          [containerBuffer]
+        );
+        return;
+      }
+
+      case "UNPACK_LAYER_ASSET": {
+        const unpacked = unpack_image_asset(new Uint8Array(msg.containerBuffer));
+        let fileName: string;
+        let mimeType: string;
+        let fullWidth: number;
+        let fullHeight: number;
+        let encodedBuffer: ArrayBuffer;
+        try {
+          fileName = unpacked.file_name();
+          mimeType = unpacked.mime_type();
+          fullWidth = unpacked.full_width();
+          fullHeight = unpacked.full_height();
+          encodedBuffer = toOwnedArrayBuffer(unpacked.take_image_bytes());
+        } finally {
+          unpacked.free();
+        }
+
+        postWorkerMessage(
+          {
+            type: "LAYER_ASSET_UNPACKED",
+            requestId: msg.requestId,
+            fileName,
+            mimeType,
+            fullWidth,
+            fullHeight,
+            encodedBuffer,
+          },
+          [encodedBuffer]
+        );
+        return;
+      }
+
+      case "RESTORE_LAYER_FROM_WASM": {
+        const t0 = performance.now();
+        // Validate and decode KPRI binary state in WASM before mutating loaded engines
+        const decoded = decode_layer_state(new Uint8Array(msg.stateBuffer));
+        try {
+          const wasmEdit = decoded.edit_params();
+          const wasmTexture = decoded.texture_params();
+          const wasmStylize = decoded.stylize_params();
+          const wasmCrop = decoded.crop_params();
+
+          try {
+            const polyFlat = decoded.polygon_points_flat();
+            const freeCropPoints = unflattenPolygonPoints(polyFlat);
+            const freeCropClosed = decoded.free_crop_closed();
+            const freeCropInvert = decoded.free_crop_invert();
+            const freeCropTrimBounds = decoded.free_crop_trim_bounds();
+
+            const decodedState: RestoredLayerStatePayload = {
+              visible: decoded.visible(),
+              isBackground: decoded.is_background(),
+              opacity: decoded.opacity(),
+              centerX: decoded.center_x(),
+              centerY: decoded.center_y(),
+              scale: decoded.scale(),
+              params: {
+                brightness: wasmEdit.brightness,
+                exposureEv: wasmEdit.exposure_ev,
+                saturation: wasmEdit.saturation,
+                vibrance: wasmEdit.vibrance,
+                shadows: wasmEdit.shadows,
+                highlights: wasmEdit.highlights,
+                whites: wasmEdit.whites,
+                blacks: wasmEdit.blacks,
+                invert: wasmEdit.invert,
+              },
+              texture: {
+                sharpness: wasmTexture.sharpness,
+                sharpenRadius: wasmTexture.sharpen_radius,
+                sharpenDetail: wasmTexture.sharpen_detail,
+                sharpenMasking: wasmTexture.sharpen_masking,
+                clarity: wasmTexture.clarity,
+                vignetteAmount: wasmTexture.vignette_amount,
+                vignetteMidpoint: wasmTexture.vignette_midpoint,
+                vignetteFeather: wasmTexture.vignette_feather,
+                vignetteRoundness: wasmTexture.vignette_roundness,
+              },
+              stylize: {
+                ditherMode: codeToDitherMode(wasmStylize.dither_mode),
+                colorSelection: codeToColorSelection(wasmStylize.color_selection),
+                ditherMonochrome: wasmStylize.dither_monochrome,
+                numColors: wasmStylize.num_colors,
+                ditherSpread: wasmStylize.dither_spread,
+                pixelScale: wasmStylize.pixel_scale,
+                halftoneMode: codeToHalftoneMode(wasmStylize.halftone_mode),
+                halftoneCellSize: wasmStylize.halftone_cell_size,
+                halftoneAngle: wasmStylize.halftone_angle,
+              },
+              crop: {
+                cropX: wasmCrop.crop_x,
+                cropY: wasmCrop.crop_y,
+                cropW: wasmCrop.crop_w,
+                cropH: wasmCrop.crop_h,
+                rotationDeg: wasmCrop.rotation_deg,
+                translateX: wasmCrop.translate_x,
+                translateY: wasmCrop.translate_y,
+                translateZ: wasmCrop.translate_z,
+                freeCropPoints,
+                freeCropClosed,
+                freeCropMode: freeCropInvert ? "outside" : "inside",
+                freeCropTrimBounds,
+              },
+            };
+
+            if (msg.clearExisting) {
+              for (const eng of engines.values()) {
+                eng.free();
+              }
+              engines.clear();
+            } else {
+              const existing = engines.get(msg.layerId);
+              if (existing) {
+                existing.free();
+                engines.delete(msg.layerId);
+              }
+            }
+
+            const eng = new PhotoEditorEngine(
+              new Uint8Array(msg.rgbaBuffer),
+              msg.width,
+              msg.height,
+              msg.maxPreviewDim
+            );
+            engines.set(msg.layerId, eng);
+
+            const initElapsed = performance.now() - t0;
+            const originalFrame = copyFrameFromWasmMemory(
+              wasm.memory,
+              eng.preview_rgba_ptr(),
+              eng.preview_rgba_len(),
+              eng.preview_width(),
+              eng.preview_height(),
+              initElapsed
+            );
+
+            let suppressedCrop: CropParams | null = null;
+            let editedFrame: FramePayload;
+            try {
+              let effectiveCrop = wasmCrop;
+              if (msg.suppressCropFraming) {
+                suppressedCrop = new CropParams(
+                  0,
+                  0,
+                  1,
+                  1,
+                  wasmCrop.rotation_deg,
+                  wasmCrop.translate_x,
+                  wasmCrop.translate_y,
+                  wasmCrop.translate_z
+                );
+                if (freeCropClosed && freeCropPoints.length >= 3) {
+                  suppressedCrop.set_free_crop_polygon(polyFlat, freeCropInvert, false);
+                }
+                effectiveCrop = suppressedCrop;
+              }
+
+              const needsRender =
+                !wasmEdit.is_neutral() ||
+                !wasmTexture.is_neutral() ||
+                !wasmStylize.is_neutral() ||
+                !effectiveCrop.is_neutral();
+
+              if (needsRender) {
+                const renderStart = performance.now();
+                eng.render_preview(wasmEdit, wasmTexture, wasmStylize, effectiveCrop);
+                const renderElapsed = performance.now() - renderStart;
+                editedFrame = copyFrameFromWasmMemory(
+                  wasm.memory,
+                  eng.preview_rgba_ptr(),
+                  eng.preview_rgba_len(),
+                  eng.preview_out_width(),
+                  eng.preview_out_height(),
+                  renderElapsed
+                );
+              } else {
+                editedFrame = {
+                  buffer: originalFrame.buffer.slice(0),
+                  width: originalFrame.width,
+                  height: originalFrame.height,
+                  renderMs: initElapsed,
+                };
+              }
+            } finally {
+              suppressedCrop?.free();
+            }
+
+            postWorkerMessage(
+              {
+                type: "LAYER_RESTORED",
+                requestId: msg.requestId,
+                layerId: msg.layerId,
+                fullWidth: eng.full_width(),
+                fullHeight: eng.full_height(),
+                previewWidth: eng.preview_width(),
+                previewHeight: eng.preview_height(),
+                originalFrame,
+                editedFrame,
+                decodedState,
+              },
+              [originalFrame.buffer, editedFrame.buffer]
+            );
+          } finally {
+            wasmEdit.free();
+            wasmTexture.free();
+            wasmStylize.free();
+            wasmCrop.free();
+          }
+        } finally {
+          decoded.free();
         }
         return;
       }

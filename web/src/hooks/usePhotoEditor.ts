@@ -8,6 +8,15 @@ import {
   type CompositeLayerFrame,
 } from "../engine/export";
 import {
+  clearPersistedSession,
+  deleteLayerAsset,
+  loadPersistedSession,
+  resetAndSaveBackgroundAsset,
+  saveLayerAsset,
+  saveSessionManifest,
+  type PersistedLayerManifestEntry,
+} from "../engine/storage";
+import {
   CROP_PRESETS,
   NEUTRAL_CROP_PARAMS,
   cloneCropParams,
@@ -142,6 +151,8 @@ export function usePhotoEditor() {
   const [lastRenderMs, setLastRenderMs] = useState<number | null>(null);
 
   const [isLoadingImage, setIsLoadingImage] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [isSessionSaved, setIsSessionSaved] = useState(false);
   const [isAddingLayer, setIsAddingLayer] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
@@ -156,9 +167,15 @@ export function usePhotoEditor() {
   selectedLayerIdRef.current = selectedLayerId;
   const tabRef = useRef(activeTab);
   tabRef.current = activeTab;
+  const cropToolRef = useRef(cropTool);
+  cropToolRef.current = cropTool;
   const previewCroppedRef = useRef(previewCroppedInCropTab);
   previewCroppedRef.current = previewCroppedInCropTab;
   const lastDispatchedCropByLayerRef = useRef<Map<string, CropParamsData>>(new Map());
+  const sessionEpochRef = useRef(0);
+  const isHydratingSessionRef = useRef(true);
+  const saveTimerRef = useRef<number | null>(null);
+  const hasPendingSaveRef = useRef(false);
 
   const getSelectedLayerSync = useCallback((): LayerState | null => {
     const currentLayers = layersRef.current;
@@ -201,7 +218,86 @@ export function usePhotoEditor() {
     []
   );
 
+  const flushSessionSave = useCallback(async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    hasPendingSaveRef.current = false;
+
+    if (isHydratingSessionRef.current) return;
+    const client = clientRef.current;
+    const doc = documentInfoRef.current;
+    const currentLayers = layersRef.current;
+    if (!client || !doc || currentLayers.length === 0) return;
+
+    const epoch = sessionEpochRef.current;
+    try {
+      const encoded = await client.encodeSessionLayers(
+        currentLayers.map((l) => ({
+          layerId: l.id,
+          visible: l.visible,
+          isBackground: l.isBackground,
+          opacity: l.opacity,
+          centerX: l.placement.centerX,
+          centerY: l.placement.centerY,
+          scale: l.placement.scale,
+          params: l.params,
+          texture: l.textureParams,
+          stylize: l.stylizeParams,
+          crop: l.cropParams,
+        }))
+      );
+
+      if (epoch !== sessionEpochRef.current || !documentInfoRef.current) {
+        return;
+      }
+
+      const encodedById = new Map<string, Uint8Array>();
+      for (const item of encoded) {
+        encodedById.set(item.layerId, new Uint8Array(item.stateBuffer));
+      }
+
+      const entries: PersistedLayerManifestEntry[] = [];
+      for (const l of currentLayers) {
+        const wasmStateBytes = encodedById.get(l.id);
+        if (!wasmStateBytes) return;
+        entries.push({
+          id: l.id,
+          name: l.name,
+          metadata: { ...l.metadata },
+          cropPreset: l.cropPreset,
+          customAspectRatio: l.customAspectRatio,
+          customAspectLabel: l.customAspectLabel,
+          wasmStateBytes,
+        });
+      }
+
+      const ok = await saveSessionManifest({
+        schemaVersion: 1,
+        savedAt: Date.now(),
+        documentInfo: { ...doc },
+        selectedLayerId: selectedLayerIdRef.current ?? currentLayers[0].id,
+        activeTab: tabRef.current,
+        cropTool: cropToolRef.current,
+        previewCroppedInCropTab: previewCroppedRef.current,
+        nextLayerCounter: nextLayerCounterRef.current,
+        layers: entries,
+      });
+
+      if (epoch === sessionEpochRef.current) {
+        setIsSessionSaved(ok);
+      }
+    } catch {
+      // Keep active session running in memory even if IndexedDB storage is unavailable
+    }
+  }, []);
+
   useEffect(() => {
+    let disposed = false;
+    const restoreEpoch = sessionEpochRef.current;
+    const isCancelled = () => disposed || restoreEpoch !== sessionEpochRef.current;
+
     const client = new EditorClient({
       onPreviewFrame: (layerId, frame) => {
         const pixels = new Uint8ClampedArray(frame.buffer);
@@ -229,21 +325,256 @@ export function usePhotoEditor() {
     });
 
     clientRef.current = client;
+
+    void (async () => {
+      try {
+        const persisted = await loadPersistedSession();
+        if (!persisted || isCancelled()) {
+          return;
+        }
+
+        const { manifest, layerAssets } = persisted;
+        const hasSavedSelected = manifest.layers.some(
+          (l) => l.id === manifest.selectedLayerId
+        );
+        const restoredSelectedId = hasSavedSelected
+          ? manifest.selectedLayerId
+          : manifest.layers[0].id;
+
+        const restoredLayers: LayerState[] = [];
+        const nextCropDispatchMap = new Map<string, CropParamsData>();
+        let maxLayerNum = 0;
+        let latestRenderMs: number | null = null;
+
+        for (let i = 0; i < manifest.layers.length; i++) {
+          const entry = manifest.layers[i];
+          const match = /^layer-(\d+)$/.exec(entry.id);
+          if (match) {
+            maxLayerNum = Math.max(maxLayerNum, Number(match[1]));
+          }
+
+          const kpimContainer = layerAssets.get(entry.id);
+          if (!kpimContainer) {
+            throw new Error(`Missing persisted WASM image container for ${entry.id}.`);
+          }
+
+          // 1. Verify CRC32 & unpack image bytes inside Rust WebAssembly
+          const unpacked = await client.unpackLayerAsset(kpimContainer);
+          if (isCancelled()) return;
+
+          // 2. Decode compressed source image bytes back to RGBA8
+          const mimeType =
+            unpacked.mimeType || entry.metadata.mimeType || "image/png";
+          const fileName = unpacked.fileName || entry.metadata.fileName;
+          const restoredFile = new File([unpacked.encodedBuffer], fileName, {
+            type: mimeType,
+          });
+          const decodedImg = await decodeImageFile(restoredFile);
+          if (isCancelled()) return;
+
+          // 3. Decode KPRI binary edit state & render preview frames inside Rust WebAssembly
+          const suppressCropFraming =
+            entry.id === restoredSelectedId &&
+            manifest.activeTab === "crop" &&
+            !manifest.previewCroppedInCropTab;
+
+          const restored = await client.restoreLayerFromWasm(
+            entry.id,
+            decodedImg.rgbaBuffer,
+            decodedImg.width,
+            decodedImg.height,
+            entry.wasmStateBytes.slice().buffer,
+            {
+              clearExisting: i === 0,
+              maxPreviewDim: 1280,
+              suppressCropFraming,
+            }
+          );
+          if (isCancelled()) return;
+
+          const origImgData = new ImageData(
+            new Uint8ClampedArray(restored.originalFrame.buffer),
+            restored.originalFrame.width,
+            restored.originalFrame.height
+          );
+          const editedImgData = new ImageData(
+            new Uint8ClampedArray(restored.editedFrame.buffer),
+            restored.editedFrame.width,
+            restored.editedFrame.height
+          );
+
+          const ds = restored.decodedState;
+          const layerMeta = {
+            ...entry.metadata,
+            fileName,
+            mimeType,
+            fullWidth: restored.fullWidth,
+            fullHeight: restored.fullHeight,
+            previewWidth: restored.previewWidth,
+            previewHeight: restored.previewHeight,
+          };
+
+          const effectiveCrop = buildEffectivePreviewCropForLayer(
+            entry.id,
+            ds.crop,
+            restoredSelectedId,
+            manifest.activeTab,
+            manifest.previewCroppedInCropTab
+          );
+          nextCropDispatchMap.set(entry.id, cloneCropParams(effectiveCrop));
+          latestRenderMs = restored.editedFrame.renderMs;
+
+          restoredLayers.push({
+            id: entry.id,
+            name: entry.name || fileName,
+            isBackground: i === 0 ? true : ds.isBackground,
+            visible: ds.visible,
+            opacity: ds.opacity,
+            metadata: layerMeta,
+            placement: {
+              centerX: ds.centerX,
+              centerY: ds.centerY,
+              scale: ds.scale,
+            },
+            params: ds.params,
+            textureParams: ds.texture,
+            stylizeParams: ds.stylize,
+            cropParams: ds.crop,
+            cropPreset: entry.cropPreset,
+            customAspectRatio: entry.customAspectRatio,
+            customAspectLabel: entry.customAspectLabel,
+            originalPreview: {
+              imageData: origImgData,
+              width: restored.originalFrame.width,
+              height: restored.originalFrame.height,
+            },
+            editedPreview: {
+              imageData: editedImgData,
+              width: restored.editedFrame.width,
+              height: restored.editedFrame.height,
+            },
+          });
+        }
+
+        if (isCancelled() || restoredLayers.length === 0) return;
+
+        const bgMeta = restoredLayers[0].metadata;
+        const restoredDoc: DocumentInfo = {
+          ...manifest.documentInfo,
+          fullWidth: bgMeta.fullWidth,
+          fullHeight: bgMeta.fullHeight,
+          previewWidth: bgMeta.previewWidth,
+          previewHeight: bgMeta.previewHeight,
+        };
+
+        nextLayerCounterRef.current = Math.max(
+          manifest.nextLayerCounter || 1,
+          maxLayerNum + 1
+        );
+        lastDispatchedCropByLayerRef.current = nextCropDispatchMap;
+
+        documentInfoRef.current = restoredDoc;
+        layersRef.current = restoredLayers;
+        selectedLayerIdRef.current = restoredSelectedId;
+        tabRef.current = manifest.activeTab;
+        cropToolRef.current = manifest.cropTool;
+        previewCroppedRef.current = manifest.previewCroppedInCropTab;
+
+        setDocumentInfo(restoredDoc);
+        setLayers(restoredLayers);
+        setSelectedLayerId(restoredSelectedId);
+        setActiveTabState(manifest.activeTab);
+        setCropToolState(manifest.cropTool);
+        setPreviewCroppedState(manifest.previewCroppedInCropTab);
+        setLastRenderMs(latestRenderMs);
+        setIsComparingOriginal(false);
+        setIsSessionSaved(true);
+      } catch (err) {
+        if (!isCancelled()) {
+          client.clearAllLayers();
+          void clearPersistedSession();
+          setErrorMessage(
+            err instanceof Error
+              ? `Could not restore previous session: ${err.message}`
+              : "Could not restore previous local WASM session."
+          );
+        }
+      } finally {
+        if (!isCancelled()) {
+          isHydratingSessionRef.current = false;
+          setIsRestoringSession(false);
+        }
+      }
+    })();
+
     return () => {
+      disposed = true;
       client.dispose();
       clientRef.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    if (isHydratingSessionRef.current || !documentInfo || layers.length === 0) {
+      return;
+    }
+    hasPendingSaveRef.current = true;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushSessionSave();
+    }, 150);
+  }, [
+    documentInfo,
+    layers,
+    selectedLayerId,
+    activeTab,
+    cropTool,
+    previewCroppedInCropTab,
+    flushSessionSave,
+  ]);
+
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (hasPendingSaveRef.current) {
+        void flushSessionSave();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden" && hasPendingSaveRef.current) {
+        void flushSessionSave();
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [flushSessionSave]);
+
   const uploadImage = useCallback(async (file: File) => {
     const client = clientRef.current;
     if (!client) return;
 
+    sessionEpochRef.current += 1;
+    const uploadEpoch = sessionEpochRef.current;
+    isHydratingSessionRef.current = false;
+    setIsRestoringSession(false);
+    setIsSessionSaved(false);
     setIsLoadingImage(true);
     setErrorMessage(null);
 
     try {
-      const decoded = await decodeImageFile(file);
+      const [decoded, rawFileBuffer] = await Promise.all([
+        decodeImageFile(file),
+        file.arrayBuffer(),
+      ]);
       const layerId = `layer-${nextLayerCounterRef.current++}`;
       const info = await client.loadLayer(
         layerId,
@@ -276,6 +607,24 @@ export function usePhotoEditor() {
         previewWidth: info.previewWidth,
         previewHeight: info.previewHeight,
       };
+
+      // Pack source image bytes into a CRC32-protected KPIM binary container via Rust WASM
+      try {
+        const kpimBuffer = await client.packLayerAsset(
+          metadata.fileName,
+          metadata.mimeType,
+          metadata.fullWidth,
+          metadata.fullHeight,
+          rawFileBuffer
+        );
+        if (uploadEpoch === sessionEpochRef.current) {
+          await resetAndSaveBackgroundAsset(layerId, kpimBuffer);
+        }
+      } catch {
+        // Non-fatal if storage quota is exceeded
+      }
+
+      if (uploadEpoch !== sessionEpochRef.current) return;
 
       const neutralCrop = cloneCropParams(NEUTRAL_CROP_PARAMS);
       const bgLayer: LayerState = {
@@ -341,8 +690,12 @@ export function usePhotoEditor() {
       setIsAddingLayer(true);
       setErrorMessage(null);
 
+      const addEpoch = sessionEpochRef.current;
       try {
-        const decoded = await decodeImageFile(file);
+        const [decoded, rawFileBuffer] = await Promise.all([
+          decodeImageFile(file),
+          file.arrayBuffer(),
+        ]);
         const layerId = `layer-${nextLayerCounterRef.current++}`;
         const info = await client.loadLayer(
           layerId,
@@ -375,6 +728,23 @@ export function usePhotoEditor() {
           previewWidth: info.previewWidth,
           previewHeight: info.previewHeight,
         };
+
+        try {
+          const kpimBuffer = await client.packLayerAsset(
+            metadata.fileName,
+            metadata.mimeType,
+            metadata.fullWidth,
+            metadata.fullHeight,
+            rawFileBuffer
+          );
+          if (addEpoch === sessionEpochRef.current) {
+            await saveLayerAsset(layerId, kpimBuffer);
+          }
+        } catch {
+          // Non-fatal if storage quota is exceeded
+        }
+
+        if (addEpoch !== sessionEpochRef.current) return;
 
         const placement = computeInitialOverlayPlacement(
           info.fullWidth,
@@ -542,6 +912,7 @@ export function usePhotoEditor() {
 
       clientRef.current?.removeLayer(layerId);
       lastDispatchedCropByLayerRef.current.delete(layerId);
+      void deleteLayerAsset(layerId);
 
       const nextLayers = current.filter((l) => l.id !== layerId);
       layersRef.current = nextLayers;
@@ -1081,6 +1452,39 @@ export function usePhotoEditor() {
     ? `${stripFileExtension(documentInfo.fileName)}-kapri`
     : "kapri-edited";
 
+  const closeDocument = useCallback(async () => {
+    sessionEpochRef.current += 1;
+    isHydratingSessionRef.current = false;
+    hasPendingSaveRef.current = false;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    clientRef.current?.clearAllLayers();
+    lastDispatchedCropByLayerRef.current.clear();
+
+    documentInfoRef.current = null;
+    layersRef.current = [];
+    selectedLayerIdRef.current = null;
+    tabRef.current = "adjustments";
+    cropToolRef.current = "box";
+    previewCroppedRef.current = false;
+
+    setDocumentInfo(null);
+    setLayers([]);
+    setSelectedLayerId(null);
+    setActiveTabState("adjustments");
+    setCropToolState("box");
+    setPreviewCroppedState(false);
+    setLastRenderMs(null);
+    setIsComparingOriginal(false);
+    setIsSessionSaved(false);
+    setErrorMessage(null);
+
+    await clearPersistedSession();
+  }, []);
+
   return {
     activeTab,
     setActiveTab,
@@ -1110,6 +1514,8 @@ export function usePhotoEditor() {
     showInteractiveCropOverlay,
     lastRenderMs,
     isLoadingImage,
+    isRestoringSession,
+    isSessionSaved,
     isAddingLayer,
     isExporting,
     isComparingOriginal,
@@ -1120,6 +1526,7 @@ export function usePhotoEditor() {
     uploadImage,
     addOverlayImage,
     loadSamplePhoto,
+    closeDocument,
     selectLayer,
     toggleLayerVisibility,
     moveLayerUp,

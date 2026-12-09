@@ -3,12 +3,14 @@ import { Loader2, Sparkles, Upload } from "lucide-react";
 
 interface DropZoneProps {
   isLoading: boolean;
+  isRestoringSession?: boolean;
   onSelectFile: (file: File) => void;
   onLoadSample: () => void;
 }
 
 export function DropZone({
   isLoading,
+  isRestoringSession = false,
   onSelectFile,
   onLoadSample,
 }: DropZoneProps) {
@@ -68,7 +70,7 @@ export function DropZone({
         />
 
         <div className="mx-auto w-16 h-16 mb-5 flex items-center justify-center">
-          {isLoading ? (
+          {isLoading || isRestoringSession ? (
             <Loader2 className="w-8 h-8 text-accent-400 animate-spin" />
           ) : (
             <img
@@ -82,9 +84,11 @@ export function DropZone({
         </div>
 
         <h2 className="text-lg font-semibold text-ink-100 tracking-tight">
-          {isLoading
-            ? "Decoding & Building Linear-RGB Buffers..."
-            : "Drop a photo here to begin editing"}
+          {isRestoringSession
+            ? "Restoring Local WASM Session..."
+            : isLoading
+              ? "Decoding & Building Linear-RGB Buffers..."
+              : "Drop a photo here to begin editing"}
         </h2>
 
         <p className="mt-2 text-sm text-ink-400 max-w-md mx-auto leading-relaxed">
@@ -98,7 +102,7 @@ export function DropZone({
         <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
             type="button"
-            disabled={isLoading}
+            disabled={isLoading || isRestoringSession}
             onClick={() => inputRef.current?.click()}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-md shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-50 cursor-pointer"
           >
@@ -108,7 +112,7 @@ export function DropZone({
 
           <button
             type="button"
-            disabled={isLoading}
+            disabled={isLoading || isRestoringSession}
             onClick={onLoadSample}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-ink-900 hover:bg-ink-800 text-ink-200 border border-ink-800 transition-colors disabled:opacity-50 cursor-pointer"
           >

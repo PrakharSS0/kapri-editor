@@ -3,6 +3,7 @@ use getrandom as _;
 
 pub mod buffers;
 pub mod effects;
+pub mod session;
 
 use buffers::ResolutionBuffers;
 pub use effects::{
@@ -10,6 +11,10 @@ pub use effects::{
 };
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
+pub use session::{
+    decode_layer_state, encode_layer_state, pack_image_asset, unpack_image_asset,
+    DecodedLayerState, UnpackedImageAsset,
+};
 use wasm_bindgen::prelude::*;
 
 /// Stateful dual-resolution photo processing engine backed by `kornia-rs`.

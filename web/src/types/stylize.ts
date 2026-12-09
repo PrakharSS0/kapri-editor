@@ -90,3 +90,49 @@ export function halftoneModeToCode(mode: HalftoneMode): number {
       return 2;
   }
 }
+
+export function codeToDitherMode(code: number): DitherMode {
+  switch (code) {
+    case 1:
+      return "bayer-4x4";
+    case 2:
+      return "bayer-ordered";
+    case 3:
+      return "knoll";
+    case 4:
+      return "floyd-steinberg";
+    case 5:
+      return "atkinson";
+    case 6:
+      return "jarvis-judice-ninke";
+    case 7:
+      return "dizzy";
+    case 0:
+    default:
+      return "off";
+  }
+}
+
+export function codeToColorSelection(code: number): ColorSelectionMode {
+  switch (code) {
+    case 1:
+      return "median-cut";
+    case 2:
+      return "popularity";
+    case 0:
+    default:
+      return "k-means";
+  }
+}
+
+export function codeToHalftoneMode(code: number): HalftoneMode {
+  switch (code) {
+    case 1:
+      return "monochrome";
+    case 2:
+      return "cmyk";
+    case 0:
+    default:
+      return "off";
+  }
+}

@@ -3,8 +3,10 @@ import {
   Download,
   Eye,
   FolderOpen,
+  HardDrive,
   ImagePlus,
   RotateCcw,
+  X,
   Zap,
 } from "lucide-react";
 import type { ImageMetadata } from "../types/editor";
@@ -20,10 +22,12 @@ interface TopBarProps {
   isLoadingImage: boolean;
   isAddingLayer: boolean;
   isExporting: boolean;
+  isSessionSaved: boolean;
   onSelectFile: (file: File) => void;
   onAddOverlayImage: (file: File) => void;
   onSetComparing: (comparing: boolean) => void;
   onResetAll: () => void;
+  onCloseDocument: () => void;
   onOpenExport: () => void;
 }
 
@@ -38,10 +42,12 @@ export function TopBar({
   isLoadingImage,
   isAddingLayer,
   isExporting,
+  isSessionSaved,
   onSelectFile,
   onAddOverlayImage,
   onSetComparing,
   onResetAll,
+  onCloseDocument,
   onOpenExport,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -112,6 +118,15 @@ export function TopBar({
               >
                 <Zap className="w-3 h-3" />
                 {lastRenderMs.toFixed(1)} ms
+              </span>
+            )}
+            {isSessionSaved && (
+              <span
+                className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[11px] font-medium text-ink-300 shrink-0"
+                title="Image buffers and edits are persisted locally via WebAssembly binary containers"
+              >
+                <HardDrive className="w-3 h-3 text-accent-400" />
+                Saved locally
               </span>
             )}
           </div>
@@ -186,6 +201,17 @@ export function TopBar({
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Reset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCloseDocument}
+              disabled={isLoadingImage || isAddingLayer || isExporting}
+              title="Close active project and clear locally saved session"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-red-950/60 text-ink-300 hover:text-red-200 border border-ink-800 hover:border-red-800/60 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Close</span>
             </button>
 
             <button
