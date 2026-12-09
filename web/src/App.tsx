@@ -21,6 +21,7 @@ export function App() {
     textureParams,
     stylizeParams,
     cropParams,
+    cropTool,
     cropPreset,
     customAspectLabel,
     activePresetRatio,
@@ -63,6 +64,8 @@ export function App() {
     updateStylizeParam,
     resetStylizeParam,
     resetStylizeParams,
+    selectCropTool,
+    updateFreeCrop,
     updateCropBox,
     selectCropPreset,
     applyCustomCropRatio,
@@ -111,7 +114,7 @@ export function App() {
   }, [documentInfo, hasEdits, setIsComparingOriginal]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-black text-white overflow-hidden">
       <TopBar
         metadata={documentInfo}
         layerCount={layers.length}
@@ -130,7 +133,6 @@ export function App() {
         onOpenExport={() => setIsExportDialogOpen(true)}
       />
 
-      {/* Error Notification Banner */}
       {errorMessage && (
         <div
           role="alert"
@@ -151,7 +153,6 @@ export function App() {
         </div>
       )}
 
-      {/* Main Editor Workspace: Left Layers | Center Canvas | Right Kapri Inspector */}
       {documentInfo && selectedLayer && selectedLayerCroppedDimensions ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           <LayersSidebar
@@ -174,6 +175,7 @@ export function App() {
             layers={layers}
             selectedLayerId={selectedLayerId}
             isSingleLayerCroppedMode={isSingleLayerCroppedMode}
+            cropTool={cropTool}
             lockedPixelRatio={activePresetRatio}
             showCropOverlay={showInteractiveCropOverlay}
             isComparingOriginal={isComparingOriginal}
@@ -182,6 +184,7 @@ export function App() {
             onSelectLayer={selectLayer}
             onUpdateLayerPlacement={updateLayerPlacement}
             onChangeCropBox={updateCropBox}
+            onChangeFreeCrop={updateFreeCrop}
             onDropOverlayFile={addOverlayImage}
           />
           <InspectorSidebar
@@ -194,6 +197,7 @@ export function App() {
             textureParams={textureParams}
             stylizeParams={stylizeParams}
             cropParams={cropParams}
+            cropTool={cropTool}
             cropPreset={cropPreset}
             customRatioLabel={customAspectLabel}
             croppedDimensions={selectedLayerCroppedDimensions}
@@ -210,6 +214,8 @@ export function App() {
             onChangeStylizeParam={updateStylizeParam}
             onResetStylizeParam={resetStylizeParam}
             onResetStylize={resetStylizeParams}
+            onSelectCropTool={selectCropTool}
+            onChangeFreeCrop={updateFreeCrop}
             onSelectCropPreset={selectCropPreset}
             onApplyCustomRatio={applyCustomCropRatio}
             onSetPreviewCropped={setPreviewCroppedInCropTab}
@@ -228,7 +234,6 @@ export function App() {
         </main>
       )}
 
-      {/* Full-Resolution Export Modal */}
       {documentInfo && exportDimensions && (
         <ExportDialog
           isOpen={isExportDialogOpen}

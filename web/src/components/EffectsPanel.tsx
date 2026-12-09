@@ -23,13 +23,9 @@ interface EffectsPanelProps {
 const DITHER_MODES: {
   id: DitherMode;
   label: string;
-  description: string;
+  description?: string;
 }[] = [
-  {
-    id: "off",
-    label: "Off",
-    description: "Full continuous sRGB tones without spatial quantization",
-  },
+  { id: "off", label: "Off" },
   {
     id: "bayer-4x4",
     label: "Bayer 4×4",
@@ -92,13 +88,9 @@ const COLOR_SELECTION_MODES: {
 const HALFTONE_MODES: {
   id: HalftoneMode;
   label: string;
-  description: string;
+  description?: string;
 }[] = [
-  {
-    id: "off",
-    label: "Off",
-    description: "Original pixel grid without print dot screening",
-  },
+  { id: "off", label: "Off" },
   {
     id: "monochrome",
     label: "Monochrome",
@@ -134,31 +126,28 @@ export function EffectsPanel({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Sub-header Bar */}
-      <div className="h-10 px-4 border-b border-zinc-800/70 flex items-center justify-between shrink-0">
-        <span className="text-[11px] font-medium text-zinc-400">
+      <div className="h-10 px-4 border-b border-ink-800/70 flex items-center justify-between shrink-0">
+        <span className="text-[11px] font-medium text-ink-400">
           sRGB Dithering, Palette & Halftone
         </span>
         <button
           type="button"
           disabled={disabled || !hasEdits}
           onClick={onResetSection}
-          className="text-[11px] font-medium text-zinc-400 hover:text-amber-400 transition-colors disabled:opacity-40 cursor-pointer"
+          className="text-[11px] font-medium text-ink-400 hover:text-accent-400 transition-colors disabled:opacity-40 cursor-pointer"
         >
           Reset Effects
         </button>
       </div>
 
-      {/* Scrollable Controls Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
-        {/* 1. Spatial Dithering & Pixel Scale Section */}
         <section>
           <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              <Grid2x2 className="w-3.5 h-3.5 text-zinc-400" />
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+              <Grid2x2 className="w-3.5 h-3.5 text-ink-400" />
               <span>Dithering</span>
               {(isDitherActive || isPixelScaleActive) && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
               )}
             </div>
           </div>
@@ -174,8 +163,8 @@ export function EffectsPanel({
                   onClick={() => onChange("ditherMode", mode.id)}
                   className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed truncate ${
                     selected
-                      ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
-                      : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+                      ? "bg-accent-500/15 border-accent-500/50 text-accent-300"
+                      : "bg-ink-900/70 border-ink-800 text-ink-300 hover:border-ink-700 hover:text-ink-100"
                   }`}
                   title={mode.label}
                 >
@@ -185,33 +174,30 @@ export function EffectsPanel({
             })}
           </div>
 
-          <p className="mt-2 text-[11px] text-zinc-500 leading-snug">
-            {activeDitherInfo.description}
-          </p>
+          {activeDitherInfo.description && (
+            <p className="mt-2 text-[11px] text-ink-500 leading-snug">
+              {activeDitherInfo.description}
+            </p>
+          )}
 
           {isDitherActive && (
-            <div className="mt-3 pt-3 border-t border-zinc-900 space-y-3">
-              {/* Color Selection Method */}
+            <div className="mt-3 pt-3 border-t border-ink-900 space-y-3">
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium text-zinc-300">
+                <div className="mb-1">
+                  <span className="text-[11px] font-medium text-ink-300">
                     Color Selection
-                  </span>
-                  <span className="text-[10px] text-zinc-500">
-                    How colors are picked from the image
                   </span>
                 </div>
 
-                {/* Picked Image Palette vs Monochrome Toggle */}
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800/80 mb-2">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-ink-900 border border-ink-800/80 mb-2">
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => onChange("ditherMonochrome", false)}
                     className={`py-1 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                       !stylize.ditherMonochrome
-                        ? "bg-zinc-800 text-amber-300"
-                        : "text-zinc-400 hover:text-zinc-200"
+                        ? "bg-ink-800 text-accent-300"
+                        : "text-ink-400 hover:text-ink-200"
                     }`}
                   >
                     Picked Palette
@@ -222,8 +208,8 @@ export function EffectsPanel({
                     onClick={() => onChange("ditherMonochrome", true)}
                     className={`py-1 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                       stylize.ditherMonochrome
-                        ? "bg-zinc-800 text-amber-300"
-                        : "text-zinc-400 hover:text-zinc-200"
+                        ? "bg-ink-800 text-accent-300"
+                        : "text-ink-400 hover:text-ink-200"
                     }`}
                   >
                     Monochrome
@@ -242,23 +228,23 @@ export function EffectsPanel({
                           onClick={() => onChange("colorSelection", method.id)}
                           className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                             selected
-                              ? "bg-amber-500/10 border-amber-500/50"
-                              : "bg-zinc-900/50 border-zinc-800/80 hover:border-zinc-700"
+                              ? "bg-accent-500/10 border-accent-500/50"
+                              : "bg-ink-900/50 border-ink-800/80 hover:border-ink-700"
                           }`}
                         >
                           <div className="flex items-center justify-between">
                             <span
                               className={`text-xs font-medium ${
-                                selected ? "text-amber-300" : "text-zinc-200"
+                                selected ? "text-accent-300" : "text-ink-200"
                               }`}
                             >
                               {method.label}
                             </span>
                             {selected && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
                             )}
                           </div>
-                          <p className="mt-0.5 text-[10px] text-zinc-500 leading-snug">
+                          <p className="mt-0.5 text-[10px] text-ink-500 leading-snug">
                             {method.description}
                           </p>
                         </button>
@@ -268,7 +254,7 @@ export function EffectsPanel({
                 )}
               </div>
 
-              <div className="divide-y divide-zinc-900/70">
+              <div className="divide-y divide-ink-900/70">
                 <RangeSlider
                   label="Number of Colors"
                   value={stylize.numColors}
@@ -302,8 +288,7 @@ export function EffectsPanel({
             </div>
           )}
 
-          {/* Pixel Scale (works standalone or combined with any dithering mode) */}
-          <div className="mt-2 pt-2 border-t border-zinc-900">
+          <div className="mt-2 pt-2 border-t border-ink-900">
             <RangeSlider
               label="Pixel Scale"
               value={stylize.pixelScale}
@@ -321,14 +306,13 @@ export function EffectsPanel({
           </div>
         </section>
 
-        {/* 2. Print Halftone Section */}
-        <section className="pt-2 border-t border-zinc-900">
+        <section className="pt-2 border-t border-ink-900">
           <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              <CircleDot className="w-3.5 h-3.5 text-zinc-400" />
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+              <CircleDot className="w-3.5 h-3.5 text-ink-400" />
               <span>Print Halftone</span>
               {isHalftoneActive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
               )}
             </div>
           </div>
@@ -344,8 +328,8 @@ export function EffectsPanel({
                   onClick={() => onChange("halftoneMode", mode.id)}
                   className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                     selected
-                      ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
-                      : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+                      ? "bg-accent-500/15 border-accent-500/50 text-accent-300"
+                      : "bg-ink-900/70 border-ink-800 text-ink-300 hover:border-ink-700 hover:text-ink-100"
                   }`}
                 >
                   {mode.label}
@@ -354,12 +338,14 @@ export function EffectsPanel({
             })}
           </div>
 
-          <p className="mt-2 text-[11px] text-zinc-500 leading-snug">
-            {activeHalftoneInfo.description}
-          </p>
+          {activeHalftoneInfo.description && (
+            <p className="mt-2 text-[11px] text-ink-500 leading-snug">
+              {activeHalftoneInfo.description}
+            </p>
+          )}
 
           {isHalftoneActive && (
-            <div className="mt-2 pt-2 border-t border-zinc-900 divide-y divide-zinc-900/70">
+            <div className="mt-2 pt-2 border-t border-ink-900 divide-y divide-ink-900/70">
               <RangeSlider
                 label="Dot Size"
                 value={stylize.halftoneCellSize}

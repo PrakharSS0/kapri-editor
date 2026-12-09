@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ImagePlus, Loader2, Sparkles, Upload } from "lucide-react";
+import { Loader2, Sparkles, Upload } from "lucide-react";
 
 interface DropZoneProps {
   isLoading: boolean;
@@ -50,13 +50,13 @@ export function DropZone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="flex-1 flex items-center justify-center p-6 sm:p-12 bg-zinc-950"
+      className="flex-1 flex items-center justify-center p-6 sm:p-12 kapri-glow"
     >
       <div
         className={`w-full max-w-xl rounded-2xl border-2 border-dashed p-10 sm:p-14 text-center transition-all duration-150 ${
           isDragging
-            ? "border-amber-400 bg-amber-500/10 scale-[1.01]"
-            : "border-zinc-800 bg-zinc-900/40 hover:border-zinc-700"
+            ? "border-accent-400 bg-accent-500/10 scale-[1.01]"
+            : "border-ink-800 bg-ink-950/60 hover:border-accent-500/40"
         }`}
       >
         <input
@@ -67,23 +67,29 @@ export function DropZone({
           className="hidden"
         />
 
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mb-5 shadow-inner">
+        <div className="mx-auto w-16 h-16 mb-5 flex items-center justify-center">
           {isLoading ? (
-            <Loader2 className="w-7 h-7 text-amber-400 animate-spin" />
+            <Loader2 className="w-8 h-8 text-accent-400 animate-spin" />
           ) : (
-            <ImagePlus className="w-7 h-7 text-amber-400" />
+            <img
+              src="/logo.svg"
+              alt="Kapri logo"
+              width={64}
+              height={64}
+              className="w-16 h-16 rounded-2xl ring-1 ring-accent-500/40 shadow-[0_0_28px_rgba(227,3,252,0.35)] object-cover"
+            />
           )}
         </div>
 
-        <h2 className="text-lg font-semibold text-zinc-100 tracking-tight">
+        <h2 className="text-lg font-semibold text-ink-100 tracking-tight">
           {isLoading
             ? "Decoding & Building Linear-RGB Buffers..."
             : "Drop a photo here to begin editing"}
         </h2>
 
-        <p className="mt-2 text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
+        <p className="mt-2 text-sm text-ink-400 max-w-md mx-auto leading-relaxed">
           Processed locally inside a dedicated WebAssembly Worker powered by{" "}
-          <code className="text-zinc-300 font-mono text-xs bg-zinc-800/80 px-1.5 py-0.5 rounded">
+          <code className="text-ink-300 font-mono text-xs bg-ink-800/80 px-1.5 py-0.5 rounded">
             kornia-rs
           </code>
           . Supports full-resolution JPEG, PNG, WebP, and AVIF.
@@ -94,7 +100,7 @@ export function DropZone({
             type="button"
             disabled={isLoading}
             onClick={() => inputRef.current?.click()}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-md shadow-amber-500/15 transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-md shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Upload className="w-4 h-4 stroke-[2.2]" />
             <span>Choose Image</span>
@@ -104,14 +110,14 @@ export function DropZone({
             type="button"
             disabled={isLoading}
             onClick={onLoadSample}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-ink-900 hover:bg-ink-800 text-ink-200 border border-ink-800 transition-colors disabled:opacity-50 cursor-pointer"
           >
-            <Sparkles className="w-4 h-4 text-amber-400" />
+            <Sparkles className="w-4 h-4 text-accent-400" />
             <span>Load Sample Photo</span>
           </button>
         </div>
 
-        <div className="mt-6 flex items-center justify-center gap-4 text-[11px] text-zinc-500 font-medium">
+        <div className="mt-6 flex items-center justify-center gap-4 text-[11px] text-ink-500 font-medium">
           <span>100% Client-Side Privacy</span>
           <span>•</span>
           <span>32-Bit Linear Float Pipeline</span>

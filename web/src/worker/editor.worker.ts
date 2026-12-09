@@ -86,7 +86,7 @@ function buildWasmStylizeParams(stylize: StylizeParamsData): StylizeParams {
 }
 
 function buildWasmCropParams(crop: CropParamsData): CropParams {
-  return new CropParams(
+  const wasmCrop = new CropParams(
     crop.cropX,
     crop.cropY,
     crop.cropW,
@@ -96,6 +96,19 @@ function buildWasmCropParams(crop: CropParamsData): CropParams {
     crop.translateY,
     crop.translateZ
   );
+  if (crop.freeCropClosed && crop.freeCropPoints.length >= 3) {
+    const flat = new Float32Array(crop.freeCropPoints.length * 2);
+    for (let i = 0; i < crop.freeCropPoints.length; i++) {
+      flat[i * 2] = crop.freeCropPoints[i].x;
+      flat[i * 2 + 1] = crop.freeCropPoints[i].y;
+    }
+    wasmCrop.set_free_crop_polygon(
+      flat,
+      crop.freeCropMode === "outside",
+      crop.freeCropTrimBounds
+    );
+  }
+  return wasmCrop;
 }
 
 function copyFrameFromWasmMemory(

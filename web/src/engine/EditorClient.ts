@@ -1,4 +1,4 @@
-import type { CropParamsData } from "../types/crop";
+import { cloneCropParams, type CropParamsData } from "../types/crop";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
@@ -132,7 +132,7 @@ export class EditorClient {
         params: { ...params },
         texture: { ...texture },
         stylize: { ...stylize },
-        crop: { ...crop },
+        crop: cloneCropParams(crop),
       });
       return;
     }
@@ -144,7 +144,7 @@ export class EditorClient {
       params: { ...params },
       texture: { ...texture },
       stylize: { ...stylize },
-      crop: { ...crop },
+      crop: cloneCropParams(crop),
     };
     this.worker.postMessage(msg);
   }
@@ -169,7 +169,7 @@ export class EditorClient {
         params: { ...params },
         texture: { ...texture },
         stylize: { ...stylize },
-        crop: { ...crop },
+        crop: cloneCropParams(crop),
       };
       this.worker.postMessage(msg);
     });

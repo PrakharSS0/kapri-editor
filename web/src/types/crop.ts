@@ -28,6 +28,17 @@ export const CROP_PRESETS: readonly CropPresetOption[] = [
   { id: "imax", label: "IMAX", sublabel: "1.43:1", ratio: 1.43 },
 ] as const;
 
+export type CropToolMode = "box" | "pen";
+
+export type FreeCropMode = "inside" | "outside";
+
+export interface NormalizedPoint {
+  /** Normalized horizontal coordinate in [0.0, 1.0] across the layer's uncropped frame */
+  x: number;
+  /** Normalized vertical coordinate in [0.0, 1.0] across the layer's uncropped frame */
+  y: number;
+}
+
 export type CropTransformKey =
   | "rotationDeg"
   | "translateX"
@@ -51,7 +62,21 @@ export interface CropParamsData {
   translateY: number;
   /** Z-axis translation controlling zoom in/out [-1.0, 1.0] (0 = 1.00x, + = zoom in) */
   translateZ: number;
+  /** Ordered vertices of the freeform pen polygon in normalized [0.0, 1.0] layer coordinates */
+  freeCropPoints: readonly NormalizedPoint[];
+  /** True once the user closes the pen shape (requires >= 3 vertices) */
+  freeCropClosed: boolean;
+  /** "inside" = original (keep inside polygon); "outside" = inverted (keep outside polygon) */
+  freeCropMode: FreeCropMode;
+  /**
+   * When true ("Crop to Shape") and `freeCropMode === "inside"`, trims output dimensions
+   * tightly to the closed polygon's bounding box. When false ("Mask in Place"), preserves
+   * the full crop rectangle dimensions while masking alpha in place.
+   */
+  freeCropTrimBounds: boolean;
 }
+
+const MIN_CROP_FRACTION = 0.01;
 
 export const NEUTRAL_CROP_PARAMS: Readonly<CropParamsData> = Object.freeze({
   cropX: 0,
@@ -62,9 +87,24 @@ export const NEUTRAL_CROP_PARAMS: Readonly<CropParamsData> = Object.freeze({
   translateX: 0,
   translateY: 0,
   translateZ: 0,
+  freeCropPoints: Object.freeze([]),
+  freeCropClosed: false,
+  freeCropMode: "inside",
+  freeCropTrimBounds: true,
 });
 
-export function hasActiveCropBox(c: CropParamsData): boolean {
+export function cloneCropParams(c: CropParamsData): CropParamsData {
+  return {
+    ...c,
+    freeCropPoints: c.freeCropPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+  };
+}
+
+export function hasActiveFreeCrop(c: CropParamsData): boolean {
+  return c.freeCropClosed && c.freeCropPoints.length >= 3;
+}
+
+export function hasRectCropBox(c: CropParamsData): boolean {
   const eps = 1e-4;
   return (
     Math.abs(c.cropX) > eps ||
@@ -74,10 +114,72 @@ export function hasActiveCropBox(c: CropParamsData): boolean {
   );
 }
 
+/**
+ * Mirrors `CropParams::effective_crop_box` in Rust: returns the rectangular crop box,
+ * intersected with the free-crop polygon's bounding box when `freeCropTrimBounds` is active
+ * in `"inside"` mode.
+ */
+export function resolveEffectiveCropBox(
+  c: CropParamsData
+): Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH"> {
+  const finiteOr = (val: number, fallback: number) =>
+    Number.isFinite(val) ? val : fallback;
+  const clamp = (val: number, lo: number, hi: number) =>
+    Math.min(hi, Math.max(lo, val));
+
+  const baseX = clamp(finiteOr(c.cropX, 0), 0, 1 - MIN_CROP_FRACTION);
+  const baseY = clamp(finiteOr(c.cropY, 0), 0, 1 - MIN_CROP_FRACTION);
+  const baseW = clamp(finiteOr(c.cropW, 1), MIN_CROP_FRACTION, 1 - baseX);
+  const baseH = clamp(finiteOr(c.cropH, 1), MIN_CROP_FRACTION, 1 - baseY);
+
+  if (
+    !hasActiveFreeCrop(c) ||
+    c.freeCropMode === "outside" ||
+    !c.freeCropTrimBounds
+  ) {
+    return { cropX: baseX, cropY: baseY, cropW: baseW, cropH: baseH };
+  }
+
+  let minX = 1;
+  let maxX = 0;
+  let minY = 1;
+  let maxY = 0;
+  for (const pt of c.freeCropPoints) {
+    const cx = clamp(finiteOr(pt.x, 0), 0, 1);
+    const cy = clamp(finiteOr(pt.y, 0), 0, 1);
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cy < minY) minY = cy;
+    if (cy > maxY) maxY = cy;
+  }
+
+  const effLeft = clamp(Math.max(baseX, minX), 0, 1 - MIN_CROP_FRACTION);
+  const effTop = clamp(Math.max(baseY, minY), 0, 1 - MIN_CROP_FRACTION);
+  const effRight = Math.min(baseX + baseW, maxX);
+  const effBottom = Math.min(baseY + baseH, maxY);
+  const effW = clamp(effRight - effLeft, MIN_CROP_FRACTION, 1 - effLeft);
+  const effH = clamp(effBottom - effTop, MIN_CROP_FRACTION, 1 - effTop);
+
+  return { cropX: effLeft, cropY: effTop, cropW: effW, cropH: effH };
+}
+
+export function hasActiveCropBox(c: CropParamsData): boolean {
+  const eff = resolveEffectiveCropBox(c);
+  const eps = 1e-4;
+  return (
+    Math.abs(eff.cropX) > eps ||
+    Math.abs(eff.cropY) > eps ||
+    Math.abs(eff.cropW - 1) > eps ||
+    Math.abs(eff.cropH - 1) > eps
+  );
+}
+
 export function isNeutralCropParams(c: CropParamsData): boolean {
   const eps = 1e-4;
   return (
-    !hasActiveCropBox(c) &&
+    !hasRectCropBox(c) &&
+    !hasActiveFreeCrop(c) &&
+    c.freeCropPoints.length === 0 &&
     Math.abs(c.rotationDeg) < eps &&
     Math.abs(c.translateX) < eps &&
     Math.abs(c.translateY) < eps &&
@@ -139,13 +241,14 @@ export function resolvePixelCropDimensions(
     return { x: 0, y: 0, width: w, height: h };
   }
 
-  const x = Math.min(w - 1, Math.max(0, Math.round(crop.cropX * w)));
-  const y = Math.min(h - 1, Math.max(0, Math.round(crop.cropY * h)));
+  const eff = resolveEffectiveCropBox(crop);
+  const x = Math.min(w - 1, Math.max(0, Math.round(eff.cropX * w)));
+  const y = Math.min(h - 1, Math.max(0, Math.round(eff.cropY * h)));
   const maxW = w - x;
   const maxH = h - y;
 
-  const width = Math.min(maxW, Math.max(1, Math.round(crop.cropW * w)));
-  const height = Math.min(maxH, Math.max(1, Math.round(crop.cropH * h)));
+  const width = Math.min(maxW, Math.max(1, Math.round(eff.cropW * w)));
+  const height = Math.min(maxH, Math.max(1, Math.round(eff.cropH * h)));
 
   return { x, y, width, height };
 }

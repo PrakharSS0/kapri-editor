@@ -11,10 +11,10 @@ use wasm_bindgen::prelude::*;
 const EPSILON: f32 = 1e-5;
 const MIN_CROP_FRACTION: f32 = 0.01;
 
-/// Resolution-independent Crop, Central Rotation, and 3D Translation parameters.
+/// Resolution-independent Crop, Freeform Polygon Mask/Crop, Central Rotation, and 3D Translation parameters.
 /// `translate_z` controls zoom: positive values zoom in, negative values zoom out.
 #[wasm_bindgen]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CropParams {
     /// Normalized left edge of crop rectangle in [0.0, 1.0) (0.0 = full left)
     pub crop_x: f32,
@@ -32,6 +32,12 @@ pub struct CropParams {
     pub translate_y: f32,
     /// Z-axis translation controlling zoom in/out in [-1.0, 1.0] (0 = unchanged, + = zoom in)
     pub translate_z: f32,
+    /// Closed polygon vertices `[x, y]` normalized in `[0.0, 1.0]` of the uncropped frame
+    free_crop_points: Vec<[f32; 2]>,
+    /// `false` = keep pixels inside polygon (Original); `true` = keep pixels outside polygon (Inverted)
+    free_crop_invert: bool,
+    /// When `true` and `!free_crop_invert`, trims output dimensions tightly to the polygon's bounding box
+    free_crop_trim_bounds: bool,
 }
 
 impl Default for CropParams {
@@ -45,6 +51,9 @@ impl Default for CropParams {
             translate_x: 0.0,
             translate_y: 0.0,
             translate_z: 0.0,
+            free_crop_points: Vec::new(),
+            free_crop_invert: false,
+            free_crop_trim_bounds: false,
         }
     }
 }
@@ -72,19 +81,47 @@ impl CropParams {
             translate_x,
             translate_y,
             translate_z,
+            free_crop_points: Vec::new(),
+            free_crop_invert: false,
+            free_crop_trim_bounds: false,
         }
         .sanitized()
     }
 
-    /// Returns identity (uncropped, unrotated, untranslated) geometric parameters.
+    /// Attach a closed freeform pen polygon (`xy_pairs` = `[x0, y0, x1, y1, ...]` in `[0.0, 1.0]`).
+    /// Requires at least 3 finite `(x, y)` vertices to activate.
+    pub fn set_free_crop_polygon(
+        &mut self,
+        xy_pairs: &[f32],
+        invert_mask: bool,
+        trim_to_bounds: bool,
+    ) {
+        let mut pts = Vec::with_capacity(xy_pairs.len() / 2);
+        for &[px, py] in xy_pairs.as_chunks::<2>().0 {
+            if px.is_finite() && py.is_finite() {
+                pts.push([px.clamp(0.0, 1.0), py.clamp(0.0, 1.0)]);
+            }
+        }
+        if pts.len() >= 3 {
+            self.free_crop_points = pts;
+            self.free_crop_invert = invert_mask;
+            self.free_crop_trim_bounds = trim_to_bounds;
+        } else {
+            self.free_crop_points.clear();
+            self.free_crop_invert = false;
+            self.free_crop_trim_bounds = false;
+        }
+    }
+
+    /// Returns identity (uncropped, unmasked, unrotated, untranslated) geometric parameters.
     pub fn neutral() -> Self {
         Self::default()
     }
 
-    /// True if no crop, rotation, or translation is active.
+    /// True if no crop, polygon mask, rotation, or translation is active.
     pub fn is_neutral(&self) -> bool {
-        let p = self.sanitized();
-        !p.has_crop_box() && !p.has_affine_motion()
+        let p = self.clone().sanitized();
+        !p.has_crop_box() && !p.has_affine_motion() && !p.has_polygon_mask()
     }
 }
 
@@ -116,6 +153,14 @@ impl CropParams {
         let w = finite_or(self.crop_w, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - x);
         let h = finite_or(self.crop_h, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - y);
 
+        let sanitized_pts: Vec<[f32; 2]> = self
+            .free_crop_points
+            .into_iter()
+            .filter(|pt| pt[0].is_finite() && pt[1].is_finite())
+            .map(|pt| [pt[0].clamp(0.0, 1.0), pt[1].clamp(0.0, 1.0)])
+            .collect();
+        let valid_poly = sanitized_pts.len() >= 3;
+
         Self {
             crop_x: x,
             crop_y: y,
@@ -125,15 +170,83 @@ impl CropParams {
             translate_x: finite_or(self.translate_x, 0.0).clamp(-1.0, 1.0),
             translate_y: finite_or(self.translate_y, 0.0).clamp(-1.0, 1.0),
             translate_z: finite_or(self.translate_z, 0.0).clamp(-1.0, 1.0),
+            free_crop_points: if valid_poly {
+                sanitized_pts
+            } else {
+                Vec::new()
+            },
+            free_crop_invert: if valid_poly {
+                self.free_crop_invert
+            } else {
+                false
+            },
+            free_crop_trim_bounds: if valid_poly {
+                self.free_crop_trim_bounds
+            } else {
+                false
+            },
         }
     }
 
-    /// True when the crop rectangle is smaller than the full `[0, 0, 1, 1]` frame.
+    /// True when a closed freeform polygon with at least 3 vertices is active.
+    pub fn has_polygon_mask(&self) -> bool {
+        self.free_crop_points.len() >= 3
+    }
+
+    /// True when inverted ("outside") free-crop masking is selected.
+    pub fn is_polygon_inverted(&self) -> bool {
+        self.free_crop_invert
+    }
+
+    /// Normalized `[x, y]` vertices of the freeform polygon in `[0.0, 1.0]`.
+    pub fn polygon_points(&self) -> &[[f32; 2]] {
+        &self.free_crop_points
+    }
+
+    /// Computes the effective normalized `[x, y, w, h]` output window, intersecting with the
+    /// freeform polygon's axis-aligned bounding box when `free_crop_trim_bounds && !free_crop_invert`.
+    pub fn effective_crop_box(&self) -> (f32, f32, f32, f32) {
+        let finite_or = |val: f32, fallback: f32| if val.is_finite() { val } else { fallback };
+
+        let base_x = finite_or(self.crop_x, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let base_y = finite_or(self.crop_y, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let base_w = finite_or(self.crop_w, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - base_x);
+        let base_h = finite_or(self.crop_h, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - base_y);
+
+        if !self.has_polygon_mask() || self.free_crop_invert || !self.free_crop_trim_bounds {
+            return (base_x, base_y, base_w, base_h);
+        }
+
+        let mut min_x = 1.0_f32;
+        let mut max_x = 0.0_f32;
+        let mut min_y = 1.0_f32;
+        let mut max_y = 0.0_f32;
+        for &[px, py] in &self.free_crop_points {
+            let cx = finite_or(px, 0.0).clamp(0.0, 1.0);
+            let cy = finite_or(py, 0.0).clamp(0.0, 1.0);
+            min_x = min_x.min(cx);
+            max_x = max_x.max(cx);
+            min_y = min_y.min(cy);
+            max_y = max_y.max(cy);
+        }
+
+        let eff_left = base_x.max(min_x).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let eff_top = base_y.max(min_y).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let eff_right = (base_x + base_w).min(max_x);
+        let eff_bottom = (base_y + base_h).min(max_y);
+        let eff_w = (eff_right - eff_left).clamp(MIN_CROP_FRACTION, 1.0 - eff_left);
+        let eff_h = (eff_bottom - eff_top).clamp(MIN_CROP_FRACTION, 1.0 - eff_top);
+
+        (eff_left, eff_top, eff_w, eff_h)
+    }
+
+    /// True when the effective crop rectangle is smaller than the full `[0, 0, 1, 1]` frame.
     pub fn has_crop_box(&self) -> bool {
-        self.crop_x.abs() > EPSILON
-            || self.crop_y.abs() > EPSILON
-            || (self.crop_w - 1.0).abs() > EPSILON
-            || (self.crop_h - 1.0).abs() > EPSILON
+        let (ex, ey, ew, eh) = self.effective_crop_box();
+        ex.abs() > EPSILON
+            || ey.abs() > EPSILON
+            || (ew - 1.0).abs() > EPSILON
+            || (eh - 1.0).abs() > EPSILON
     }
 
     /// True when central rotation, planar translation, or Z-axis zoom is non-zero.
@@ -146,11 +259,10 @@ impl CropParams {
 
     /// Resolve normalized crop bounds into safe `[1..=src_w]` / `[1..=src_h]` pixel coordinates.
     pub fn resolve_pixel_rect(&self, src_size: ImageSize) -> PixelCropRect {
-        let p = self.sanitized();
         let src_w = src_size.width.max(1);
         let src_h = src_size.height.max(1);
 
-        if !p.has_crop_box() {
+        if !self.has_crop_box() {
             return PixelCropRect {
                 x: 0,
                 y: 0,
@@ -159,13 +271,14 @@ impl CropParams {
             };
         }
 
-        let x = ((p.crop_x * src_w as f32).round() as usize).min(src_w - 1);
-        let y = ((p.crop_y * src_h as f32).round() as usize).min(src_h - 1);
+        let (ex, ey, ew, eh) = self.effective_crop_box();
+        let x = ((ex * src_w as f32).round() as usize).min(src_w - 1);
+        let y = ((ey * src_h as f32).round() as usize).min(src_h - 1);
         let max_w = src_w - x;
         let max_h = src_h - y;
 
-        let width = ((p.crop_w * src_w as f32).round() as usize).clamp(1, max_w);
-        let height = ((p.crop_h * src_h as f32).round() as usize).clamp(1, max_h);
+        let width = ((ew * src_w as f32).round() as usize).clamp(1, max_w);
+        let height = ((eh * src_h as f32).round() as usize).clamp(1, max_h);
 
         PixelCropRect {
             x,
@@ -186,18 +299,17 @@ impl CropParams {
         src_size: ImageSize,
         rect: PixelCropRect,
     ) -> [f32; 6] {
-        let p = self.sanitized();
         let w_f = src_size.width as f32;
         let h_f = src_size.height as f32;
 
         let cx = (w_f as f64 - 1.0) * 0.5;
         let cy = (h_f as f64 - 1.0) * 0.5;
 
-        let scale = 2.0_f64.powf(p.translate_z as f64);
+        let scale = 2.0_f64.powf(self.translate_z.clamp(-1.0, 1.0) as f64);
 
         // Evaluate trig in f64 and snap near-zero cardinal values (±90°, ±180°) to exact 0.0
         // so inverse-mapped border coordinates never dip to -6e-17 (< 0.0) in Kornia's span check.
-        let rad = (-p.rotation_deg as f64).to_radians();
+        let rad = (-self.rotation_deg.clamp(-180.0, 180.0) as f64).to_radians();
         let (raw_sin, raw_cos) = rad.sin_cos();
         let sin_a = if raw_sin.abs() < 1e-12 { 0.0 } else { raw_sin };
         let cos_a = if raw_cos.abs() < 1e-12 { 0.0 } else { raw_cos };
@@ -208,8 +320,8 @@ impl CropParams {
         let rot_tx = ((1.0 - alpha_f64) * cx - beta_f64 * cy) as f32;
         let rot_ty = (beta_f64 * cx + (1.0 - alpha_f64) * cy) as f32;
 
-        let tx_px = p.translate_x * w_f;
-        let ty_px = p.translate_y * h_f;
+        let tx_px = self.translate_x.clamp(-1.0, 1.0) * w_f;
+        let ty_px = self.translate_y.clamp(-1.0, 1.0) * h_f;
 
         let alpha = alpha_f64 as f32;
         let beta = beta_f64 as f32;
@@ -225,6 +337,120 @@ impl CropParams {
     }
 }
 
+/// Reusable per-row scratch memory for zero-allocation 60 FPS anti-aliased polygon masking.
+#[derive(Default)]
+pub struct PolygonMaskScratch {
+    row_cov: Vec<f32>,
+    intersections: Vec<f32>,
+    scaled_pts: Vec<[f32; 2]>,
+}
+
+impl PolygonMaskScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// Rasterizes an analytical horizontal × 4x vertical supersampled even-odd polygon mask
+/// onto `alpha` (`[0.0, 1.0]`), multiplying existing pixel opacity by either the inside
+/// coverage (`!crop.is_polygon_inverted()`) or inverted outside coverage (`crop.is_polygon_inverted()`).
+pub fn apply_polygon_mask(
+    alpha: &mut Image<f32, 1>,
+    crop: &CropParams,
+    src_size: ImageSize,
+    rect: PixelCropRect,
+    scratch: &mut PolygonMaskScratch,
+) {
+    let pts = crop.polygon_points();
+    if pts.len() < 3 {
+        return;
+    }
+
+    let out_w = alpha.cols();
+    let out_h = alpha.rows();
+    if out_w == 0 || out_h == 0 {
+        return;
+    }
+
+    let src_w_f = src_size.width.max(1) as f32;
+    let src_h_f = src_size.height.max(1) as f32;
+    let offset_x = rect.x as f32;
+    let offset_y = rect.y as f32;
+
+    scratch.scaled_pts.clear();
+    scratch.scaled_pts.reserve(pts.len());
+    for &[nx, ny] in pts {
+        scratch.scaled_pts.push([
+            nx.clamp(0.0, 1.0) * src_w_f - offset_x,
+            ny.clamp(0.0, 1.0) * src_h_f - offset_y,
+        ]);
+    }
+
+    if scratch.row_cov.len() < out_w {
+        scratch.row_cov.resize(out_w, 0.0);
+    }
+
+    let out_w_f = out_w as f32;
+    let invert = crop.is_polygon_inverted();
+    let n = scratch.scaled_pts.len();
+    let alpha_slice = alpha.as_slice_mut();
+
+    for y in 0..out_h {
+        let row_cov = &mut scratch.row_cov[..out_w];
+        row_cov.fill(0.0);
+
+        for sub in 0..4 {
+            let scan_y = (y as f32) + ((sub as f32) + 0.5) * 0.25;
+            scratch.intersections.clear();
+
+            for i in 0..n {
+                let p0 = scratch.scaled_pts[i];
+                let p1 = scratch.scaled_pts[(i + 1) % n];
+                if (p0[1] <= scan_y && p1[1] > scan_y) || (p1[1] <= scan_y && p0[1] > scan_y) {
+                    let t = (scan_y - p0[1]) / (p1[1] - p0[1]);
+                    scratch.intersections.push(p0[0] + t * (p1[0] - p0[0]));
+                }
+            }
+
+            scratch.intersections.sort_by(|a, b| a.total_cmp(b));
+
+            for &[p_start, p_end] in scratch.intersections.as_chunks::<2>().0 {
+                let x_start = p_start.clamp(0.0, out_w_f);
+                let x_end = p_end.clamp(0.0, out_w_f);
+                if x_end <= x_start {
+                    continue;
+                }
+
+                let ix0 = x_start.floor() as usize;
+                let ix1 = x_end.floor() as usize;
+                if ix0 == ix1 {
+                    row_cov[ix0] += (x_end - x_start) * 0.25;
+                } else {
+                    row_cov[ix0] += ((ix0 + 1) as f32 - x_start) * 0.25;
+                    let span_end = ix1.min(out_w);
+                    for cov in &mut row_cov[(ix0 + 1)..span_end] {
+                        *cov += 0.25;
+                    }
+                    if ix1 < out_w {
+                        row_cov[ix1] += (x_end - (ix1 as f32)) * 0.25;
+                    }
+                }
+            }
+        }
+
+        let alpha_row = &mut alpha_slice[(y * out_w)..((y + 1) * out_w)];
+        if invert {
+            for (a, &cov) in alpha_row.iter_mut().zip(row_cov.iter()) {
+                *a *= (1.0 - cov).clamp(0.0, 1.0);
+            }
+        } else {
+            for (a, &cov) in alpha_row.iter_mut().zip(row_cov.iter()) {
+                *a *= cov.clamp(0.0, 1.0);
+            }
+        }
+    }
+}
+
 /// Applies Crop + Central Rotation + Planar/Z Translation to any `C`-channel `f32` Kornia image.
 ///
 /// - Uses fast SIMD/memcpy [`crop_image`] when only axis-aligned cropping is active.
@@ -232,9 +458,8 @@ impl CropParams {
 pub fn apply_geometric_transform<const C: usize>(
     src: &Image<f32, C>,
     dst: &mut Image<f32, C>,
-    raw_crop: CropParams,
+    crop: &CropParams,
 ) -> Result<(), ImageError> {
-    let crop = raw_crop.sanitized();
     let rect = crop.resolve_pixel_rect(src.size());
 
     if dst.size() != rect.size() {
@@ -285,7 +510,7 @@ mod tests {
         );
 
         let mut dst = Image::<f32, 1>::from_size_val(rect.size(), 0.0)?;
-        apply_geometric_transform(&src, &mut dst, crop)?;
+        apply_geometric_transform(&src, &mut dst, &crop)?;
         assert_eq!(dst.as_slice(), &[5.0, 6.0, 9.0, 10.0]);
         Ok(())
     }
@@ -306,7 +531,7 @@ mod tests {
         let mut dst = Image::<f32, 1>::from_size_val(size, 0.0)?;
 
         let crop = CropParams::new(0.0, 0.0, 1.0, 1.0, 90.0, 0.0, 0.0, 0.0);
-        apply_geometric_transform(&src, &mut dst, crop)?;
+        apply_geometric_transform(&src, &mut dst, &crop)?;
 
         let out = dst.as_slice();
         assert!((out[0] - 3.0).abs() < 1e-4);
@@ -328,7 +553,7 @@ mod tests {
 
         // Shift right by +0.25 (+1 px) and down by +0.50 (+1 px)
         let crop = CropParams::new(0.0, 0.0, 1.0, 1.0, 0.0, 0.25, 0.50, 0.0);
-        apply_geometric_transform(&src, &mut dst, crop)?;
+        apply_geometric_transform(&src, &mut dst, &crop)?;
 
         // Row 0 should be zero-filled; Row 1 should start with 0 then [1, 2, 3]
         assert_eq!(dst.as_slice(), &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
@@ -355,16 +580,104 @@ mod tests {
         // Zoom in 2x (translate_z = +1.0): outer border (0, 0) now samples inner ring (1, 1) -> 1.0
         let mut zoomed_in = Image::<f32, 1>::from_size_val(size, 0.0)?;
         let zoom_in_crop = CropParams::new(0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0);
-        apply_geometric_transform(&src, &mut zoomed_in, zoom_in_crop)?;
+        apply_geometric_transform(&src, &mut zoomed_in, &zoom_in_crop)?;
         assert!((zoomed_in.as_slice()[0] - 1.0).abs() < 1e-4);
         assert!((zoomed_in.as_slice()[2 * 5 + 2] - 4.0).abs() < 1e-4);
 
         // Zoom out 0.5x (translate_z = -1.0): outer corners fall outside source -> 0.0, center remains 4.0
         let mut zoomed_out = Image::<f32, 1>::from_size_val(size, 0.0)?;
         let zoom_out_crop = CropParams::new(0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, -1.0);
-        apply_geometric_transform(&src, &mut zoomed_out, zoom_out_crop)?;
+        apply_geometric_transform(&src, &mut zoomed_out, &zoom_out_crop)?;
         assert!((zoomed_out.as_slice()[0] - 0.0).abs() < 1e-4);
         assert!((zoomed_out.as_slice()[2 * 5 + 2] - 4.0).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn polygon_mask_inside_and_inverted_outside_with_trim_bounds() -> Result<(), ImageError> {
+        let src_size = ImageSize {
+            width: 4,
+            height: 4,
+        };
+        let square_poly = [0.25, 0.25, 0.75, 0.25, 0.75, 0.75, 0.25, 0.75];
+
+        // 1. Inside mask without trimming bounds: full 4x4, center 2x2 = 1.0, outer 12 px = 0.0
+        let mut crop_inside_mask = CropParams::neutral();
+        crop_inside_mask.set_free_crop_polygon(&square_poly, false, false);
+        assert!(!crop_inside_mask.is_neutral());
+        let rect_full = crop_inside_mask.resolve_pixel_rect(src_size);
+        assert_eq!(
+            rect_full,
+            PixelCropRect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4
+            }
+        );
+
+        let mut alpha = Image::<f32, 1>::from_size_val(src_size, 1.0)?;
+        let mut scratch = PolygonMaskScratch::new();
+        apply_polygon_mask(&mut alpha, &crop_inside_mask, src_size, rect_full, &mut scratch);
+        assert_eq!(
+            alpha.as_slice(),
+            &[
+                0.0, 0.0, 0.0, 0.0, //
+                0.0, 1.0, 1.0, 0.0, //
+                0.0, 1.0, 1.0, 0.0, //
+                0.0, 0.0, 0.0, 0.0,
+            ]
+        );
+
+        // 2. Inverted (outside) mask: center 2x2 punched out to 0.0, outer 12 px = 1.0
+        let mut crop_outside = CropParams::neutral();
+        crop_outside.set_free_crop_polygon(&square_poly, true, true);
+        let rect_outside = crop_outside.resolve_pixel_rect(src_size);
+        assert_eq!(
+            rect_outside,
+            PixelCropRect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4
+            }
+        );
+
+        let mut alpha_inv = Image::<f32, 1>::from_size_val(src_size, 1.0)?;
+        apply_polygon_mask(&mut alpha_inv, &crop_outside, src_size, rect_outside, &mut scratch);
+        assert_eq!(
+            alpha_inv.as_slice(),
+            &[
+                1.0, 1.0, 1.0, 1.0, //
+                1.0, 0.0, 0.0, 1.0, //
+                1.0, 0.0, 0.0, 1.0, //
+                1.0, 1.0, 1.0, 1.0,
+            ]
+        );
+
+        // 3. Inside crop with trim_to_bounds = true: trims output rect to 2x2 at (1, 1)
+        let mut crop_trimmed = CropParams::neutral();
+        crop_trimmed.set_free_crop_polygon(&square_poly, false, true);
+        let rect_trimmed = crop_trimmed.resolve_pixel_rect(src_size);
+        assert_eq!(
+            rect_trimmed,
+            PixelCropRect {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 2
+            }
+        );
+
+        let mut alpha_trimmed = Image::<f32, 1>::from_size_val(rect_trimmed.size(), 1.0)?;
+        apply_polygon_mask(
+            &mut alpha_trimmed,
+            &crop_trimmed,
+            src_size,
+            rect_trimmed,
+            &mut scratch,
+        );
+        assert_eq!(alpha_trimmed.as_slice(), &[1.0, 1.0, 1.0, 1.0]);
         Ok(())
     }
 }

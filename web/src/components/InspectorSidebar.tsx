@@ -5,6 +5,7 @@ import { EffectsPanel } from "./EffectsPanel";
 import type {
   CropParamsData,
   CropPresetId,
+  CropToolMode,
   CropTransformKey,
 } from "../types/crop";
 import type { EditParamsData, InspectorTab } from "../types/editor";
@@ -21,6 +22,7 @@ interface InspectorSidebarProps {
   textureParams: TextureParamsData;
   stylizeParams: StylizeParamsData;
   cropParams: CropParamsData;
+  cropTool: CropToolMode;
   cropPreset: CropPresetId;
   customRatioLabel: string;
   croppedDimensions: { width: number; height: number };
@@ -46,6 +48,18 @@ interface InspectorSidebarProps {
   ) => void;
   onResetStylizeParam: (key: keyof StylizeParamsData) => void;
   onResetStylize: () => void;
+  onSelectCropTool: (tool: CropToolMode) => void;
+  onChangeFreeCrop: (
+    patch: Partial<
+      Pick<
+        CropParamsData,
+        | "freeCropPoints"
+        | "freeCropClosed"
+        | "freeCropMode"
+        | "freeCropTrimBounds"
+      >
+    >
+  ) => void;
   onSelectCropPreset: (preset: CropPresetId) => void;
   onApplyCustomRatio: (ratio: number, label: string) => void;
   onSetPreviewCropped: (enabled: boolean) => void;
@@ -67,6 +81,7 @@ export function InspectorSidebar({
   textureParams,
   stylizeParams,
   cropParams,
+  cropTool,
   cropPreset,
   customRatioLabel,
   croppedDimensions,
@@ -83,6 +98,8 @@ export function InspectorSidebar({
   onChangeStylizeParam,
   onResetStylizeParam,
   onResetStylize,
+  onSelectCropTool,
+  onChangeFreeCrop,
   onSelectCropPreset,
   onApplyCustomRatio,
   onSetPreviewCropped,
@@ -91,21 +108,21 @@ export function InspectorSidebar({
   onResetCrop,
 }: InspectorSidebarProps) {
   return (
-    <aside className="w-full lg:w-84 shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-zinc-950 flex flex-col max-h-[45vh] lg:max-h-none">
+    <aside className="w-full lg:w-84 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800/80 bg-ink-950 flex flex-col max-h-[45vh] lg:max-h-none">
       {/* Active Layer Context Strip */}
-      <div className="px-3 py-2 border-b border-zinc-800/80 bg-zinc-900/40 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 border-b border-ink-800/80 bg-ink-900/40 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
               selectedLayerIsBackground
-                ? "bg-zinc-800 text-zinc-300"
-                : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                ? "bg-ink-800 text-ink-300"
+                : "bg-accent-500/15 text-accent-300 border border-accent-500/30"
             }`}
           >
             {selectedLayerIsBackground ? "Background" : "Overlay"}
           </span>
           <span
-            className="text-xs font-medium text-zinc-200 truncate"
+            className="text-xs font-medium text-ink-200 truncate"
             title={selectedLayerName}
           >
             {selectedLayerName}
@@ -113,7 +130,7 @@ export function InspectorSidebar({
         </div>
 
         {!selectedLayerVisible && (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-medium text-amber-300 shrink-0">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-ink-900 border border-ink-700 text-[10px] font-medium text-accent-300 shrink-0">
             <EyeOff className="w-3 h-3" />
             <span>Hidden</span>
           </span>
@@ -121,11 +138,11 @@ export function InspectorSidebar({
       </div>
 
       {/* Top Mode Switcher: Adjust vs Effects vs Crop */}
-      <div className="p-2 border-b border-zinc-800/80 shrink-0">
+      <div className="p-2 border-b border-ink-800/80 shrink-0">
         <div
           role="tablist"
           aria-label="Editor tool sections"
-          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-zinc-900/90 border border-zinc-800/80"
+          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-ink-900/90 border border-ink-800/80"
         >
           <button
             type="button"
@@ -134,14 +151,14 @@ export function InspectorSidebar({
             onClick={() => onSelectTab("adjustments")}
             className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "adjustments"
-                ? "bg-zinc-800 text-amber-300 shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-ink-800 text-accent-300 shadow-xs"
+                : "text-ink-400 hover:text-ink-200"
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
             <span>Adjust</span>
             {hasToneOrColorEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
             )}
           </button>
 
@@ -152,14 +169,14 @@ export function InspectorSidebar({
             onClick={() => onSelectTab("effects")}
             className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "effects"
-                ? "bg-zinc-800 text-amber-300 shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-ink-800 text-accent-300 shadow-xs"
+                : "text-ink-400 hover:text-ink-200"
             }`}
           >
             <WandSparkles className="w-3.5 h-3.5" />
             <span>Effects</span>
             {hasStylizeEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
             )}
           </button>
 
@@ -170,14 +187,14 @@ export function InspectorSidebar({
             onClick={() => onSelectTab("crop")}
             className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "crop"
-                ? "bg-zinc-800 text-amber-300 shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-ink-800 text-accent-300 shadow-xs"
+                : "text-ink-400 hover:text-ink-200"
             }`}
           >
             <Crop className="w-3.5 h-3.5" />
             <span>Crop</span>
             {hasCropOrTransformEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
             )}
           </button>
         </div>
@@ -208,11 +225,14 @@ export function InspectorSidebar({
       ) : (
         <CropPanel
           crop={cropParams}
+          cropTool={cropTool}
           activePreset={cropPreset}
           customRatioLabel={customRatioLabel}
           croppedDimensions={croppedDimensions}
           previewCropped={previewCroppedInCropTab}
           disabled={disabled}
+          onSelectCropTool={onSelectCropTool}
+          onChangeFreeCrop={onChangeFreeCrop}
           onSelectPreset={onSelectCropPreset}
           onApplyCustomRatio={onApplyCustomRatio}
           onSetPreviewCropped={onSetPreviewCropped}
@@ -223,13 +243,15 @@ export function InspectorSidebar({
       )}
 
       {/* Shared Footer Shortcut Hint */}
-      <div className="px-4 py-2.5 border-t border-zinc-900 bg-zinc-950/80 text-[11px] text-zinc-500 flex items-center justify-between shrink-0">
+      <div className="px-4 py-2.5 border-t border-ink-900 bg-ink-950/80 text-[11px] text-ink-500 flex items-center justify-between shrink-0">
         <span>
           {activeTab === "crop"
-            ? "Drag handles or sliders to frame"
+            ? cropTool === "pen"
+              ? "Click points to trace · Enter closes"
+              : "Drag handles or sliders to frame"
             : "Double-click any slider to reset"}
         </span>
-        <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400">
+        <kbd className="px-1.5 py-0.5 rounded bg-ink-900 border border-ink-800 font-mono text-[10px] text-ink-400">
           Hold \
         </kbd>
       </div>

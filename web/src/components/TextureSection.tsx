@@ -41,12 +41,12 @@ export function TextureSection({
 
   return (
     <section>
-      <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-        <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
+      <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+        <Sparkles className="w-3.5 h-3.5 text-ink-400" />
         <span>Texture</span>
       </div>
 
-      <div className="divide-y divide-zinc-900/70">
+      <div className="divide-y divide-ink-900/70">
         {/* 1. Sharpness + Collapsible Radius / Detail / Masking */}
         <div className="pb-1">
           <RangeSlider
@@ -66,7 +66,7 @@ export function TextureSection({
           <button
             type="button"
             onClick={() => setShowSharpenOptions((v) => !v)}
-            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-ink-500 hover:text-ink-300 transition-colors cursor-pointer"
           >
             {sharpenExpanded ? (
               <ChevronDown className="w-3 h-3" />
@@ -77,7 +77,7 @@ export function TextureSection({
           </button>
 
           {sharpenExpanded && (
-            <div className="ml-2 pl-3 mb-2 border-l border-zinc-800/80 space-y-0.5">
+            <div className="ml-2 pl-3 mb-2 border-l border-ink-800/80 space-y-0.5">
               <RangeSlider
                 compact
                 label="Radius"
@@ -165,7 +165,7 @@ export function TextureSection({
           <button
             type="button"
             onClick={() => setShowVignetteOptions((v) => !v)}
-            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-ink-500 hover:text-ink-300 transition-colors cursor-pointer"
           >
             {vignetteExpanded ? (
               <ChevronDown className="w-3 h-3" />
@@ -176,7 +176,7 @@ export function TextureSection({
           </button>
 
           {vignetteExpanded && (
-            <div className="ml-2 pl-3 mb-1 border-l border-zinc-800/80 space-y-0.5">
+            <div className="ml-2 pl-3 mb-1 border-l border-ink-800/80 space-y-0.5">
               <RangeSlider
                 compact
                 label="Midpoint"

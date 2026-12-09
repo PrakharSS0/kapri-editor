@@ -248,15 +248,15 @@ export function CropOverlay({
     >
       {/* 4 Darkened Matte Masks Outside Active Crop Box */}
       <div
-        className="absolute left-0 right-0 top-0 bg-zinc-950/70 pointer-events-none"
+        className="absolute left-0 right-0 top-0 bg-ink-950/70 pointer-events-none"
         style={{ height: `${topPct}%` }}
       />
       <div
-        className="absolute left-0 right-0 bottom-0 bg-zinc-950/70 pointer-events-none"
+        className="absolute left-0 right-0 bottom-0 bg-ink-950/70 pointer-events-none"
         style={{ top: `${bottomStartPct}%` }}
       />
       <div
-        className="absolute left-0 bg-zinc-950/70 pointer-events-none"
+        className="absolute left-0 bg-ink-950/70 pointer-events-none"
         style={{
           top: `${topPct}%`,
           height: `${heightPct}%`,
@@ -264,7 +264,7 @@ export function CropOverlay({
         }}
       />
       <div
-        className="absolute right-0 bg-zinc-950/70 pointer-events-none"
+        className="absolute right-0 bg-ink-950/70 pointer-events-none"
         style={{
           top: `${topPct}%`,
           height: `${heightPct}%`,
@@ -277,8 +277,8 @@ export function CropOverlay({
         className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 opacity-55"
         title="Central rotation pivot"
       >
-        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-amber-400/80 -translate-x-1/2" />
-        <div className="absolute top-1/2 left-0 right-0 h-px bg-amber-400/80 -translate-y-1/2" />
+        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-accent-400/80 -translate-x-1/2" />
+        <div className="absolute top-1/2 left-0 right-0 h-px bg-accent-400/80 -translate-y-1/2" />
       </div>
 
       {/* Interactive Crop Window */}
@@ -290,7 +290,7 @@ export function CropOverlay({
           width: `${widthPct}%`,
           height: `${heightPct}%`,
         }}
-        className="absolute ring-1 ring-amber-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] cursor-move"
+        className="absolute ring-1 ring-accent-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] cursor-move"
       >
         {/* Rule-of-Thirds Grid */}
         <div className="pointer-events-none absolute inset-0">
@@ -301,26 +301,26 @@ export function CropOverlay({
         </div>
 
         {/* Live Cropped Pixel Dimensions Badge */}
-        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-zinc-950/85 border border-zinc-700/80 text-[10px] font-mono text-amber-300 whitespace-nowrap shadow">
+        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-ink-950/85 border border-ink-700/80 text-[10px] font-mono text-accent-300 whitespace-nowrap shadow">
           {pixelDims.width} × {pixelDims.height} px
         </div>
 
         {/* 4 Corner Handles */}
         <div
           onPointerDown={(e) => beginDrag("nw", e)}
-          className="absolute -left-1.5 -top-1.5 w-3.5 h-3.5 border-t-2 border-l-2 border-amber-400 bg-zinc-950/40 cursor-nwse-resize"
+          className="absolute -left-1.5 -top-1.5 w-3.5 h-3.5 border-t-2 border-l-2 border-accent-400 bg-ink-950/40 cursor-nwse-resize"
         />
         <div
           onPointerDown={(e) => beginDrag("ne", e)}
-          className="absolute -right-1.5 -top-1.5 w-3.5 h-3.5 border-t-2 border-r-2 border-amber-400 bg-zinc-950/40 cursor-nesw-resize"
+          className="absolute -right-1.5 -top-1.5 w-3.5 h-3.5 border-t-2 border-r-2 border-accent-400 bg-ink-950/40 cursor-nesw-resize"
         />
         <div
           onPointerDown={(e) => beginDrag("sw", e)}
-          className="absolute -left-1.5 -bottom-1.5 w-3.5 h-3.5 border-b-2 border-l-2 border-amber-400 bg-zinc-950/40 cursor-nesw-resize"
+          className="absolute -left-1.5 -bottom-1.5 w-3.5 h-3.5 border-b-2 border-l-2 border-accent-400 bg-ink-950/40 cursor-nesw-resize"
         />
         <div
           onPointerDown={(e) => beginDrag("se", e)}
-          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border-b-2 border-r-2 border-amber-400 bg-zinc-950/40 cursor-nwse-resize"
+          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border-b-2 border-r-2 border-accent-400 bg-ink-950/40 cursor-nwse-resize"
         />
 
         {/* 4 Edge Handles */}
@@ -328,25 +328,25 @@ export function CropOverlay({
           onPointerDown={(e) => beginDrag("n", e)}
           className="absolute left-1/2 -top-1.5 -translate-x-1/2 w-6 h-2.5 flex items-center justify-center cursor-ns-resize"
         >
-          <span className="w-5 h-1 rounded-full bg-amber-400" />
+          <span className="w-5 h-1 rounded-full bg-accent-400" />
         </div>
         <div
           onPointerDown={(e) => beginDrag("s", e)}
           className="absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-6 h-2.5 flex items-center justify-center cursor-ns-resize"
         >
-          <span className="w-5 h-1 rounded-full bg-amber-400" />
+          <span className="w-5 h-1 rounded-full bg-accent-400" />
         </div>
         <div
           onPointerDown={(e) => beginDrag("w", e)}
           className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-6 flex items-center justify-center cursor-ew-resize"
         >
-          <span className="w-1 h-5 rounded-full bg-amber-400" />
+          <span className="w-1 h-5 rounded-full bg-accent-400" />
         </div>
         <div
           onPointerDown={(e) => beginDrag("e", e)}
           className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-6 flex items-center justify-center cursor-ew-resize"
         >
-          <span className="w-1 h-5 rounded-full bg-amber-400" />
+          <span className="w-1 h-5 rounded-full bg-accent-400" />
         </div>
       </div>
     </div>

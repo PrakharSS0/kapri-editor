@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import {
-  Aperture,
   Download,
   Eye,
   FolderOpen,
@@ -69,42 +68,46 @@ export function TopBar({
     : null;
 
   return (
-    <header className="h-14 shrink-0 border-b border-zinc-800/80 bg-zinc-950/95 px-4 flex items-center justify-between gap-4 select-none">
-      {/* Brand + Engine Telemetry */}
+    <header className="relative h-14 shrink-0 border-b border-ink-800/80 bg-black px-4 flex items-center justify-between gap-4 select-none">
+      <div className="pointer-events-none absolute inset-x-0 -bottom-px h-px bg-gradient-to-r from-transparent via-accent-500/50 to-transparent" />
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center shadow-md shadow-amber-500/15">
-            <Aperture className="w-4.5 h-4.5 text-zinc-950 stroke-[2.3]" />
-          </div>
+          <img
+            src="/logo.svg"
+            alt="Kapri logo"
+            width={32}
+            height={32}
+            className="w-8 h-8 rounded-lg ring-1 ring-accent-500/40 shadow-[0_0_16px_rgba(227,3,252,0.35)] object-cover"
+          />
           <div className="flex flex-col">
-            <span className="text-sm font-semibold tracking-tight text-zinc-100 leading-none">
+            <span className="text-sm font-semibold tracking-tight text-white leading-none">
               Kapri Editor
             </span>
-            <span className="text-[10px] font-medium text-zinc-500 tracking-wide uppercase mt-0.5">
-              kornia-rs · Linear RGB WASM
+            <span className="text-[10px] font-medium text-ink-500 tracking-wide uppercase mt-0.5">
+              kornia-rs · WASM
             </span>
           </div>
         </div>
 
         {metadata && (
-          <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-zinc-800 min-w-0">
+          <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-ink-800 min-w-0">
             <span
-              className="text-xs font-medium text-zinc-300 truncate max-w-[200px]"
+              className="text-xs font-medium text-ink-300 truncate max-w-[200px]"
               title={metadata.fileName}
             >
               {metadata.fileName}
             </span>
-            <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-400 shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[11px] font-mono text-ink-400 shrink-0">
               {metadata.fullWidth} × {metadata.fullHeight} ({megapixels} MP)
             </span>
             {layerCount > 1 && (
-              <span className="px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-[11px] font-mono text-amber-300 shrink-0">
+              <span className="px-2 py-0.5 rounded-md bg-accent-500/12 border border-accent-500/30 text-[11px] font-mono text-accent-300 shrink-0">
                 {layerCount} layers
               </span>
             )}
             {lastRenderMs !== null && (
               <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/50 border border-emerald-800/40 text-[11px] font-mono text-emerald-400 shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-950/40 border border-accent-800/50 text-[11px] font-mono text-accent-300 shrink-0"
                 title="WASM Linear-RGB kernel execution time in Web Worker"
               >
                 <Zap className="w-3 h-3" />
@@ -137,9 +140,9 @@ export function TopBar({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={isLoadingImage || isAddingLayer || isExporting}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-ink-800 text-ink-200 border border-ink-800 transition-colors disabled:opacity-50 cursor-pointer"
         >
-          <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+          <FolderOpen className="w-3.5 h-3.5 text-ink-400" />
           <span>{metadata ? "Open New" : "Open Photo"}</span>
         </button>
 
@@ -150,7 +153,7 @@ export function TopBar({
               onClick={() => addImageInputRef.current?.click()}
               disabled={isLoadingImage || isAddingLayer || isExporting}
               title="Add an image overlay layer on top of the canvas"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition-colors disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-500/15 hover:bg-accent-500/25 text-accent-300 border border-accent-500/40 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <ImagePlus className="w-3.5 h-3.5" />
               <span>Add Image</span>
@@ -166,8 +169,8 @@ export function TopBar({
               title="Press and hold (or hold Backslash \) to compare original image"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isComparingOriginal
-                  ? "bg-amber-500/20 border-amber-500/50 text-amber-300"
-                  : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
+                  ? "bg-accent-500/20 border-accent-500/50 text-accent-300"
+                  : "bg-ink-900 hover:bg-ink-800 border-ink-800 text-ink-300"
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
@@ -179,7 +182,7 @@ export function TopBar({
               onClick={onResetAll}
               disabled={!hasResettableLayerState || isExporting}
               title="Reset selected layer adjustments & position"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-ink-800 text-ink-300 border border-ink-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Reset</span>
@@ -194,7 +197,7 @@ export function TopBar({
                   ? "Export full-resolution composite"
                   : "Enable at least one visible layer to export"
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-sm shadow-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-sm shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 stroke-[2.3]" />
               <span>Export Full-Res</span>

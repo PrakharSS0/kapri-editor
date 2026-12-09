@@ -155,30 +155,27 @@ export function AdjustmentsPanel({
 }: AdjustmentsPanelProps) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Sub-header Bar */}
-      <div className="h-10 px-4 border-b border-zinc-800/70 flex items-center justify-between shrink-0">
-        <span className="text-[11px] font-medium text-zinc-400">
+      <div className="h-10 px-4 border-b border-ink-800/70 flex items-center justify-between shrink-0">
+        <span className="text-[11px] font-medium text-ink-400">
           Linear-RGB Tone, Color & Texture
         </span>
         <button
           type="button"
           disabled={disabled || !hasEdits}
           onClick={onResetSection}
-          className="text-[11px] font-medium text-zinc-400 hover:text-amber-400 transition-colors disabled:opacity-40 cursor-pointer"
+          className="text-[11px] font-medium text-ink-400 hover:text-accent-400 transition-colors disabled:opacity-40 cursor-pointer"
         >
           Reset Adjustments
         </button>
       </div>
 
-      {/* Scrollable Controls Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
-        {/* Light & Tone Section */}
         <section>
-          <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            <Sun className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+            <Sun className="w-3.5 h-3.5 text-ink-400" />
             <span>Light & Tone</span>
           </div>
-          <div className="divide-y divide-zinc-900/70">
+          <div className="divide-y divide-ink-900/70">
             {TONE_SLIDERS.map((cfg) => (
               <RangeSlider
                 key={cfg.key}
@@ -198,13 +195,12 @@ export function AdjustmentsPanel({
           </div>
         </section>
 
-        {/* Color & Chroma Section */}
         <section>
-          <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            <Palette className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+            <Palette className="w-3.5 h-3.5 text-ink-400" />
             <span>Color & Chroma</span>
           </div>
-          <div className="divide-y divide-zinc-900/70">
+          <div className="divide-y divide-ink-900/70">
             {COLOR_SLIDERS.map((cfg) => (
               <RangeSlider
                 key={cfg.key}
@@ -222,32 +218,28 @@ export function AdjustmentsPanel({
               />
             ))}
 
-            {/* Invert Effect (Film Negative: New = 255 - Old) */}
             <div className="pt-3 pb-1">
               <div
                 className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
                   params.invert
-                    ? "bg-amber-500/10 border-amber-500/40"
-                    : "bg-zinc-900/40 border-zinc-800/80 hover:border-zinc-700/80"
+                    ? "bg-accent-500/10 border-accent-500/40"
+                    : "bg-ink-900/40 border-ink-800/80 hover:border-ink-700/80"
                 }`}
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <Contrast
                       className={`w-3.5 h-3.5 shrink-0 ${
-                        params.invert ? "text-amber-400" : "text-zinc-400"
+                        params.invert ? "text-accent-400" : "text-ink-400"
                       }`}
                     />
-                    <span className="text-xs font-medium text-zinc-200">
+                    <span className="text-xs font-medium text-ink-200">
                       Invert Colors
                     </span>
                     {params.invert && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
                     )}
                   </div>
-                  <p className="mt-0.5 text-[10px] text-zinc-500 leading-snug">
-                    Film negative flip (255 − RGB)
-                  </p>
                 </div>
 
                 <button
@@ -259,15 +251,15 @@ export function AdjustmentsPanel({
                   onClick={() => onChange("invert", !params.invert)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                     params.invert
-                      ? "bg-amber-500 border-amber-400"
-                      : "bg-zinc-800 border-zinc-700"
+                      ? "bg-accent-500 border-accent-400"
+                      : "bg-ink-800 border-ink-700"
                   }`}
                 >
                   <span
                     className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
                       params.invert
-                        ? "translate-x-4 bg-zinc-950"
-                        : "translate-x-0.5 bg-zinc-300"
+                        ? "translate-x-4 bg-ink-950"
+                        : "translate-x-0.5 bg-ink-300"
                     }`}
                   />
                 </button>
@@ -276,7 +268,6 @@ export function AdjustmentsPanel({
           </div>
         </section>
 
-        {/* Texture Section (Sharpness, Clarity, Vignette) */}
         <TextureSection
           texture={texture}
           disabled={disabled}

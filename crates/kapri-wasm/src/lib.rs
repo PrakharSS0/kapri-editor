@@ -129,7 +129,7 @@ impl PhotoEditorEngine {
         crop: &CropParams,
     ) -> Result<(), JsError> {
         self.preview
-            .render_pipeline(*params, *texture, *stylize, *crop, 1.0)?;
+            .render_pipeline(*params, *texture, *stylize, crop, 1.0)?;
         Ok(())
     }
 
@@ -159,7 +159,7 @@ impl PhotoEditorEngine {
             .max(1) as f32;
         let res_scale = (full_max / prev_max).max(1.0);
         self.full
-            .render_pipeline(*params, *texture, *stylize, *crop, res_scale)?;
+            .render_pipeline(*params, *texture, *stylize, crop, res_scale)?;
         Ok(())
     }
 
@@ -467,5 +467,73 @@ mod tests {
         // Center (16, 16) stays solid opaque
         let center_idx = (16 * width + 16) * 4;
         assert_eq!(out[center_idx + 3], 255);
+    }
+
+    #[test]
+    fn engine_free_crop_polygon_masks_and_trims_inside_and_inverts_outside() {
+        let width = 160;
+        let height = 160;
+        let mut rgba = vec![0u8; width * height * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = [220, 120, 60, 255];
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 80).expect("engine should initialize");
+        let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
+
+        // Triangle inside [0.25..0.75, 0.25..0.75] -> trimmed full-res output = 80x80, preview = 40x40
+        let triangle = [0.50, 0.25, 0.75, 0.75, 0.25, 0.75];
+        let mut inside_crop = CropParams::neutral();
+        inside_crop.set_free_crop_polygon(&triangle, false, true);
+
+        engine
+            .render_preview(&neutral, &texture, &stylize, &inside_crop)
+            .expect("inside preview should render");
+        engine
+            .render_full(&neutral, &texture, &stylize, &inside_crop)
+            .expect("inside full should render");
+
+        assert_eq!(engine.preview_out_width(), 40);
+        assert_eq!(engine.preview_out_height(), 40);
+        assert_eq!(engine.full_out_width(), 80);
+        assert_eq!(engine.full_out_height(), 80);
+
+        let out_inside =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        // Top-left corner (0, 0) of trimmed 80x80 box lies outside triangle -> alpha = 0
+        assert_eq!(out_inside[3], 0);
+        // Bottom-center (40, 64) of trimmed 80x80 box lies deep inside triangle -> alpha = 255
+        let inside_idx = (64 * 80 + 40) * 4;
+        assert_eq!(out_inside[inside_idx + 3], 255);
+
+        // Inverted (outside) mode: keeps full 160x160 frame, punches transparent hole inside triangle
+        let mut outside_crop = CropParams::neutral();
+        outside_crop.set_free_crop_polygon(&triangle, true, true);
+        engine
+            .render_full(&neutral, &texture, &stylize, &outside_crop)
+            .expect("outside full should render");
+
+        assert_eq!(engine.full_out_width(), 160);
+        assert_eq!(engine.full_out_height(), 160);
+
+        let out_outside =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        // Outer corner (0, 0) stays opaque (255)
+        assert_eq!(out_outside[3], 255);
+        // Interior of triangle (80, 104) is transparent (0)
+        let hole_idx = (104 * 160 + 80) * 4;
+        assert_eq!(out_outside[hole_idx + 3], 0);
+
+        // Clearing back to neutral restores full opaque 160x160
+        let reset = CropParams::neutral();
+        engine
+            .render_full(&neutral, &texture, &stylize, &reset)
+            .expect("neutral reset should render");
+        let out_reset =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        assert_eq!(out_reset[hole_idx + 3], 255);
     }
 }

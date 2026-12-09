@@ -1,6 +1,6 @@
 use crate::effects::{
     color::apply_invert_u8,
-    crop::{apply_geometric_transform, CropParams},
+    crop::{apply_geometric_transform, apply_polygon_mask, CropParams, PolygonMaskScratch},
     stylize::{apply_stylize_pipeline, StylizeParams, StylizeScratch},
     texture::{apply_texture_pipeline, TextureParams, TextureScratch},
     tone::{apply_basic_adjustments, EditParams},
@@ -26,6 +26,7 @@ pub struct ResolutionBuffers {
     /// Lazily allocated solid-1.0 alpha mask used when an opaque image undergoes affine motion.
     opaque_alpha_src: Option<Image<f32, 1>>,
     alpha_work: Option<Image<f32, 1>>,
+    polygon_scratch: PolygonMaskScratch,
     texture_scratch: TextureScratch,
     stylize_scratch: StylizeScratch,
 }
@@ -79,6 +80,7 @@ impl ResolutionBuffers {
             alpha_src,
             opaque_alpha_src: None,
             alpha_work: None,
+            polygon_scratch: PolygonMaskScratch::new(),
             texture_scratch: TextureScratch::new(),
             stylize_scratch: StylizeScratch::new(),
         })
@@ -121,47 +123,64 @@ impl ResolutionBuffers {
         Ok(())
     }
 
-    /// Execute Geometric (Crop / Rotate / Translate) + Linear-RGB Tone/Color + Texture + Stylize/sRGB/Invert pass.
+    /// Execute Geometric (Crop / Free-Crop Polygon / Rotate / Translate) + Linear-RGB Tone/Color + Texture + Stylize/sRGB/Invert pass.
     pub fn render_pipeline(
         &mut self,
         edit_params: EditParams,
         texture_params: TextureParams,
         stylize_params: StylizeParams,
-        crop_params: CropParams,
+        crop_params: &CropParams,
         res_scale: f32,
     ) -> Result<(), ImageError> {
-        let crop = crop_params.sanitized();
-        let rect = crop.resolve_pixel_rect(self.linear_src.size());
+        let crop = crop_params.clone().sanitized();
+        let src_size = self.linear_src.size();
+        let rect = crop.resolve_pixel_rect(src_size);
         let out_size = rect.size();
-        let has_geo = !crop.is_neutral();
-        let needs_alpha_warp = has_geo && (self.alpha_src.is_some() || crop.has_affine_motion());
+        let has_spatial_geo = crop.has_crop_box() || crop.has_affine_motion();
+        let has_poly = crop.has_polygon_mask();
+        let needs_alpha_warp =
+            has_spatial_geo && (self.alpha_src.is_some() || crop.has_affine_motion());
+        let needs_alpha_work = needs_alpha_warp || has_poly;
 
-        self.ensure_output_size(out_size, has_geo, needs_alpha_warp)?;
+        self.ensure_output_size(out_size, has_spatial_geo, needs_alpha_work)?;
 
-        if has_geo {
+        if has_spatial_geo {
             if let Some(ref mut geo_buf) = self.geo_linear {
-                apply_geometric_transform(&self.linear_src, geo_buf, crop)?;
+                apply_geometric_transform(&self.linear_src, geo_buf, &crop)?;
                 apply_basic_adjustments(geo_buf, &mut self.linear_work, edit_params)?;
             }
             if needs_alpha_warp {
                 if let Some(ref a_src) = self.alpha_src {
                     if let Some(ref mut a_dst) = self.alpha_work {
-                        apply_geometric_transform(a_src, a_dst, crop)?;
+                        apply_geometric_transform(a_src, a_dst, &crop)?;
                     }
                 } else {
                     if self.opaque_alpha_src.is_none() {
                         self.opaque_alpha_src =
-                            Some(Image::<f32, 1>::from_size_val(self.linear_src.size(), 1.0)?);
+                            Some(Image::<f32, 1>::from_size_val(src_size, 1.0)?);
                     }
                     if let (Some(ref a_src), Some(ref mut a_dst)) =
                         (&self.opaque_alpha_src, &mut self.alpha_work)
                     {
-                        apply_geometric_transform(a_src, a_dst, crop)?;
+                        apply_geometric_transform(a_src, a_dst, &crop)?;
                     }
                 }
             }
         } else {
             apply_basic_adjustments(&self.linear_src, &mut self.linear_work, edit_params)?;
+        }
+
+        if has_poly {
+            if let Some(ref mut a_dst) = self.alpha_work {
+                if !needs_alpha_warp {
+                    if let Some(ref a_src) = self.alpha_src {
+                        a_dst.as_slice_mut().copy_from_slice(a_src.as_slice());
+                    } else {
+                        a_dst.as_slice_mut().fill(1.0);
+                    }
+                }
+                apply_polygon_mask(a_dst, &crop, src_size, rect, &mut self.polygon_scratch);
+            }
         }
 
         apply_texture_pipeline(
@@ -175,7 +194,7 @@ impl ResolutionBuffers {
             stylize_params,
             res_scale,
             edit_params.invert,
-            needs_alpha_warp,
+            needs_alpha_work,
         )
     }
 

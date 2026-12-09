@@ -83,7 +83,7 @@ function LayerThumbnail({
       ref={canvasRef}
       width={40}
       height={40}
-      className={`w-10 h-10 rounded-lg border border-zinc-800 kapri-checkerboard shrink-0 transition-opacity ${
+      className={`w-10 h-10 rounded-lg border border-ink-800 kapri-checkerboard shrink-0 transition-opacity ${
         visible ? "opacity-100" : "opacity-45"
       }`}
     />
@@ -151,16 +151,16 @@ export function LayersSidebar({
   return (
     <aside
       aria-label="Layers"
-      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800/80 bg-zinc-950 flex flex-col max-h-[28vh] lg:max-h-none select-none"
+      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-ink-800/80 bg-ink-950 flex flex-col max-h-[28vh] lg:max-h-none select-none"
     >
       {/* Header + Add Image Action */}
-      <div className="px-3 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2.5 border-b border-ink-800/80 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="text-xs font-semibold tracking-tight text-zinc-100">
+          <Layers className="w-3.5 h-3.5 text-accent-400 shrink-0" />
+          <span className="text-xs font-semibold tracking-tight text-ink-100">
             Layers
           </span>
-          <span className="px-1.5 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400">
+          <span className="px-1.5 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[10px] font-mono text-ink-400">
             {layers.length}
           </span>
         </div>
@@ -178,7 +178,7 @@ export function LayersSidebar({
           disabled={disabled || isAddingLayer}
           onClick={() => addInputRef.current?.click()}
           title="Add an overlay image on top of the canvas"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition-colors disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed shrink-0"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-accent-500/15 hover:bg-accent-500/25 text-accent-300 border border-accent-500/40 transition-colors disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed shrink-0"
         >
           {isAddingLayer ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -191,18 +191,18 @@ export function LayersSidebar({
 
       {/* Selected Overlay Opacity / Transparency Control */}
       {selectedLayer && !selectedLayer.isBackground && (
-        <div className="px-3 py-2.5 border-b border-zinc-800/80 bg-zinc-900/35 shrink-0">
+        <div className="px-3 py-2.5 border-b border-ink-800/80 bg-ink-900/35 shrink-0">
           <div className="flex items-center justify-between mb-1.5">
             <button
               type="button"
               disabled={disabled}
               onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
               title="Overlay layer opacity (Double-click to reset to 100%)"
-              className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="flex items-center gap-1.5 text-[11px] font-medium text-ink-300 hover:text-ink-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               <span>Opacity</span>
               {selectedLayer.opacity < 0.995 && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
               )}
             </button>
 
@@ -210,8 +210,8 @@ export function LayersSidebar({
               <span
                 className={`text-[11px] font-mono tabular-nums ${
                   selectedLayer.opacity < 0.995
-                    ? "text-amber-300 font-medium"
-                    : "text-zinc-400"
+                    ? "text-accent-300 font-medium"
+                    : "text-ink-400"
                 }`}
               >
                 {Math.round(selectedLayer.opacity * 100)}%
@@ -222,7 +222,7 @@ export function LayersSidebar({
                   disabled={disabled}
                   onClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
                   title="Reset opacity to 100%"
-                  className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -232,7 +232,7 @@ export function LayersSidebar({
 
           <div className="relative flex items-center">
             <div
-              className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-amber-500/75"
+              className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-accent-500/75"
               style={{ width: `${Math.round(selectedLayer.opacity * 100)}%` }}
             />
             <input
@@ -247,7 +247,7 @@ export function LayersSidebar({
                 onUpdateLayerOpacity(selectedLayer.id, parseFloat(e.target.value))
               }
               aria-label="Layer opacity"
-              className="kapri-slider w-full bg-zinc-800 disabled:opacity-40"
+              className="kapri-slider w-full bg-ink-800 disabled:opacity-40"
             />
           </div>
         </div>
@@ -276,8 +276,8 @@ export function LayersSidebar({
               aria-pressed={isSelected}
               className={`group rounded-xl border p-2 flex items-center gap-2 transition-all cursor-pointer ${
                 isSelected
-                  ? "bg-amber-500/12 border-amber-500/50 shadow-xs"
-                  : "bg-zinc-900/45 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900/80"
+                  ? "bg-accent-500/12 border-accent-500/50 shadow-xs"
+                  : "bg-ink-900/45 border-ink-800/80 hover:border-ink-700 hover:bg-ink-900/80"
               } ${!layer.visible ? "opacity-60" : ""}`}
             >
               <LayerThumbnail preview={layer.editedPreview} visible={layer.visible} />
@@ -286,7 +286,7 @@ export function LayersSidebar({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
                     className={`text-xs font-medium truncate ${
-                      isSelected ? "text-zinc-100" : "text-zinc-300"
+                      isSelected ? "text-ink-100" : "text-ink-300"
                     }`}
                     title={layer.name}
                   >
@@ -294,7 +294,7 @@ export function LayersSidebar({
                   </span>
                   {edited && (
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                      className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0"
                       title="Layer has Kapri adjustments"
                     />
                   )}
@@ -304,17 +304,17 @@ export function LayersSidebar({
                   <span
                     className={`px-1 py-px rounded text-[9px] font-semibold uppercase tracking-wider ${
                       layer.isBackground
-                        ? "bg-zinc-800 text-zinc-300"
-                        : "bg-amber-500/15 text-amber-300"
+                        ? "bg-ink-800 text-ink-300"
+                        : "bg-accent-500/15 text-accent-300"
                     }`}
                   >
                     {layer.isBackground ? "Base" : "Overlay"}
                   </span>
-                  <span className="text-[10px] font-mono text-zinc-500 truncate">
+                  <span className="text-[10px] font-mono text-ink-500 truncate">
                     {layer.metadata.fullWidth}×{layer.metadata.fullHeight}
                   </span>
                   {!layer.isBackground && layer.opacity < 0.995 && (
-                    <span className="px-1 py-px rounded bg-zinc-800 text-[9px] font-mono text-amber-300 shrink-0">
+                    <span className="px-1 py-px rounded bg-ink-800 text-[9px] font-mono text-accent-300 shrink-0">
                       {Math.round(layer.opacity * 100)}%
                     </span>
                   )}
@@ -335,8 +335,8 @@ export function LayersSidebar({
                   title={layer.visible ? "Hide layer" : "Show layer"}
                   className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-35 ${
                     layer.visible
-                      ? "text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
-                      : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+                      ? "text-ink-300 hover:bg-ink-800 hover:text-ink-100"
+                      : "text-ink-500 hover:bg-ink-800 hover:text-ink-300"
                   }`}
                 >
                   {layer.visible ? (
@@ -352,7 +352,7 @@ export function LayersSidebar({
                   onClick={() => onMoveLayerUp(layer.id)}
                   aria-label="Move layer upward"
                   title="Move layer up (bring forward)"
-                  className="p-1 rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                  className="p-1 rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
@@ -363,7 +363,7 @@ export function LayersSidebar({
                   onClick={() => onMoveLayerDown(layer.id)}
                   aria-label="Move layer downward"
                   title="Move layer down (send backward)"
-                  className="p-1 rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                  className="p-1 rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
@@ -375,7 +375,7 @@ export function LayersSidebar({
                     onClick={() => onRemoveLayer(layer.id)}
                     aria-label="Remove overlay layer"
                     title="Remove overlay layer"
-                    className="p-1 rounded-md text-zinc-500 hover:bg-red-950/70 hover:text-red-300 transition-colors disabled:opacity-30 cursor-pointer"
+                    className="p-1 rounded-md text-ink-500 hover:bg-red-950/70 hover:text-red-300 transition-colors disabled:opacity-30 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -388,9 +388,9 @@ export function LayersSidebar({
 
       {/* Footer: Selected Layer Placement Readout */}
       {selectedLayer && (
-        <div className="px-3 py-2 border-t border-zinc-900 bg-zinc-950/80 text-[10px] text-zinc-500 space-y-1 shrink-0">
+        <div className="px-3 py-2 border-t border-ink-900 bg-ink-950/80 text-[10px] text-ink-500 space-y-1 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-zinc-400 truncate">
+            <span className="font-mono text-ink-400 truncate">
               X {offsetXPct > 0 ? "+" : ""}
               {offsetXPct}% · Y {offsetYPct > 0 ? "+" : ""}
               {offsetYPct}% · {scalePct}%
@@ -401,14 +401,14 @@ export function LayersSidebar({
                 disabled={disabled}
                 onClick={() => onResetLayerPlacement(selectedLayer.id)}
                 title="Reset layer position and size"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-medium text-zinc-300 hover:text-amber-300 transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-ink-900 hover:bg-ink-800 border border-ink-800 text-[10px] font-medium text-ink-300 hover:text-accent-300 transition-colors cursor-pointer shrink-0"
               >
                 <RotateCcw className="w-2.5 h-2.5" />
                 <span>Reset Pos</span>
               </button>
             )}
           </div>
-          <div className="text-[10px] text-zinc-500">
+          <div className="text-[10px] text-ink-500">
             Drag on canvas to move · Corners resize
           </div>
         </div>

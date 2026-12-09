@@ -1,3 +1,4 @@
+import { tryEncodeOptimizedPngBlob } from "./compression";
 import type { ExportFormat, ExportOptions, FramePayload } from "../types/editor";
 import type { NormalizedRect } from "../types/layers";
 
@@ -113,6 +114,15 @@ export async function exportCompositedLayers(
     }
     compCtx.globalAlpha = 1;
 
+    if (options.format === "image/png") {
+      const compImgData = compCtx.getImageData(0, 0, width, height);
+      const optPng = await tryEncodeOptimizedPngBlob(compImgData);
+      if (optPng) {
+        triggerBlobDownload(optPng, options);
+        return;
+      }
+    }
+
     const blob = await compCanvas.convertToBlob(
       options.format === "image/png"
         ? { type: options.format }
@@ -165,6 +175,15 @@ export async function exportCompositedLayers(
   }
   compCtx.globalAlpha = 1;
 
+  if (options.format === "image/png") {
+    const compImgData = compCtx.getImageData(0, 0, width, height);
+    const optPng = await tryEncodeOptimizedPngBlob(compImgData);
+    if (optPng) {
+      triggerBlobDownload(optPng, options);
+      return;
+    }
+  }
+
   const blob = await new Promise<Blob>((resolve, reject) => {
     compCanvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error("Browser failed to encode exported image."))),
@@ -180,6 +199,13 @@ async function encodeImageDataToBlob(
   format: ExportFormat,
   quality: number
 ): Promise<Blob> {
+  if (format === "image/png") {
+    const optimized = await tryEncodeOptimizedPngBlob(imageData);
+    if (optimized) {
+      return optimized;
+    }
+  }
+
   const { width, height } = imageData;
   const clampedQuality = Math.min(1, Math.max(0.1, quality));
 

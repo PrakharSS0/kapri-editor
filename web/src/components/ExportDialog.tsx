@@ -82,21 +82,21 @@ export function ExportDialog({
       aria-labelledby="export-dialog-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
     >
-      <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md rounded-2xl bg-ink-950 border border-ink-800 shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-ink-800/80 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-              <FileImage className="w-4 h-4 text-amber-400" />
+            <div className="w-8 h-8 rounded-lg bg-accent-500/15 border border-accent-500/30 flex items-center justify-center">
+              <FileImage className="w-4 h-4 text-accent-400" />
             </div>
             <div>
               <h2
                 id="export-dialog-title"
-                className="text-sm font-semibold text-zinc-100"
+                className="text-sm font-semibold text-ink-100"
               >
                 Export Full-Resolution Image
               </h2>
-              <p className="text-xs text-zinc-400 font-mono">
+              <p className="text-xs text-ink-400 font-mono">
                 {exportDimensions.width} × {exportDimensions.height} px · Linear-RGB Render
               </p>
             </div>
@@ -107,7 +107,7 @@ export function ExportDialog({
             disabled={isExporting}
             onClick={onClose}
             aria-label="Close export modal"
-            className="p-1.5 rounded-lg hover:bg-zinc-900 text-zinc-400 hover:text-zinc-100 transition-colors disabled:opacity-40 cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-ink-900 text-ink-400 hover:text-ink-100 transition-colors disabled:opacity-40 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -119,7 +119,7 @@ export function ExportDialog({
           <div>
             <label
               htmlFor="kapri-export-name"
-              className="block text-xs font-medium text-zinc-300 mb-1.5"
+              className="block text-xs font-medium text-ink-300 mb-1.5"
             >
               File Name
             </label>
@@ -130,16 +130,16 @@ export function ExportDialog({
               disabled={isExporting}
               onChange={(e) => setFileName(e.target.value)}
               placeholder="kapri-edited"
-              className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500 transition-colors"
+              className="w-full px-3 py-2 rounded-xl bg-ink-900 border border-ink-800 text-sm text-ink-100 placeholder:text-ink-600 focus:outline-none focus:border-accent-500 transition-colors"
             />
-            <p className="mt-1 text-[11px] font-mono text-zinc-500">
+            <p className="mt-1 text-[11px] font-mono text-ink-500">
               Output: {outputFilename}
             </p>
           </div>
 
           {/* Format Selection */}
           <div>
-            <span className="block text-xs font-medium text-zinc-300 mb-2">
+            <span className="block text-xs font-medium text-ink-300 mb-2">
               Format
             </span>
             <div className="grid grid-cols-3 gap-2">
@@ -153,8 +153,8 @@ export function ExportDialog({
                     onClick={() => setFormat(choice.value)}
                     className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       active
-                        ? "bg-amber-500/15 border-amber-500 text-zinc-100"
-                        : "bg-zinc-900/60 border-zinc-800 hover:border-zinc-700 text-zinc-300"
+                        ? "bg-accent-500/15 border-accent-500 text-ink-100"
+                        : "bg-ink-900/60 border-ink-800 hover:border-ink-700 text-ink-300"
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -162,14 +162,14 @@ export function ExportDialog({
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
                           active
-                            ? "bg-amber-500/25 text-amber-300"
-                            : "bg-zinc-800 text-zinc-400"
+                            ? "bg-accent-500/25 text-accent-300"
+                            : "bg-ink-800 text-ink-400"
                         }`}
                       >
                         {choice.badge}
                       </span>
                     </div>
-                    <p className="mt-1 text-[10px] text-zinc-400 leading-snug">
+                    <p className="mt-1 text-[10px] text-ink-400 leading-snug">
                       {choice.description}
                     </p>
                   </button>
@@ -184,11 +184,11 @@ export function ExportDialog({
               <div className="flex items-center justify-between mb-1.5">
                 <label
                   htmlFor="kapri-export-quality"
-                  className="text-xs font-medium text-zinc-300"
+                  className="text-xs font-medium text-ink-300"
                 >
                   Encoding Quality
                 </label>
-                <span className="text-xs font-mono text-amber-300">
+                <span className="text-xs font-mono text-accent-300">
                   {Math.round(quality * 100)}%
                 </span>
               </div>
@@ -212,7 +212,7 @@ export function ExportDialog({
               type="button"
               disabled={isExporting}
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 transition-colors disabled:opacity-40 cursor-pointer"
+              className="px-4 py-2 rounded-xl text-xs font-medium bg-ink-900 hover:bg-ink-800 text-ink-300 border border-ink-800 transition-colors disabled:opacity-40 cursor-pointer"
             >
               Cancel
             </button>
@@ -220,7 +220,7 @@ export function ExportDialog({
             <button
               type="submit"
               disabled={isExporting}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-md shadow-amber-500/20 transition-colors disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-md shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-60 cursor-pointer"
             >
               {isExporting ? (
                 <>

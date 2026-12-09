@@ -10,12 +10,15 @@ import {
 import {
   CROP_PRESETS,
   NEUTRAL_CROP_PARAMS,
+  cloneCropParams,
   computeCenteredAspectCrop,
   hasActiveCropBox,
+  hasActiveFreeCrop,
   isNeutralCropParams,
   resolvePixelCropDimensions,
   type CropParamsData,
   type CropPresetId,
+  type CropToolMode,
   type CropTransformKey,
 } from "../types/crop";
 import {
@@ -65,6 +68,7 @@ function buildEffectivePreviewCropForLayer(
       cropY: 0,
       cropW: 1,
       cropH: 1,
+      freeCropTrimBounds: false,
     };
   }
   return crop;
@@ -72,16 +76,41 @@ function buildEffectivePreviewCropForLayer(
 
 function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
   const eps = 1e-5;
-  return (
-    Math.abs(a.cropX - b.cropX) < eps &&
-    Math.abs(a.cropY - b.cropY) < eps &&
-    Math.abs(a.cropW - b.cropW) < eps &&
-    Math.abs(a.cropH - b.cropH) < eps &&
-    Math.abs(a.rotationDeg - b.rotationDeg) < eps &&
-    Math.abs(a.translateX - b.translateX) < eps &&
-    Math.abs(a.translateY - b.translateY) < eps &&
-    Math.abs(a.translateZ - b.translateZ) < eps
-  );
+  if (
+    Math.abs(a.cropX - b.cropX) >= eps ||
+    Math.abs(a.cropY - b.cropY) >= eps ||
+    Math.abs(a.cropW - b.cropW) >= eps ||
+    Math.abs(a.cropH - b.cropH) >= eps ||
+    Math.abs(a.rotationDeg - b.rotationDeg) >= eps ||
+    Math.abs(a.translateX - b.translateX) >= eps ||
+    Math.abs(a.translateY - b.translateY) >= eps ||
+    Math.abs(a.translateZ - b.translateZ) >= eps
+  ) {
+    return false;
+  }
+
+  const aActive = hasActiveFreeCrop(a);
+  const bActive = hasActiveFreeCrop(b);
+  if (aActive !== bActive) return false;
+  if (!aActive) return true;
+
+  if (
+    a.freeCropMode !== b.freeCropMode ||
+    a.freeCropTrimBounds !== b.freeCropTrimBounds ||
+    a.freeCropPoints.length !== b.freeCropPoints.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < a.freeCropPoints.length; i++) {
+    if (
+      Math.abs(a.freeCropPoints[i].x - b.freeCropPoints[i].x) >= eps ||
+      Math.abs(a.freeCropPoints[i].y - b.freeCropPoints[i].y) >= eps
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function defaultPlacementForLayer(
@@ -104,6 +133,7 @@ export function usePhotoEditor() {
   const nextLayerCounterRef = useRef(1);
 
   const [activeTab, setActiveTabState] = useState<InspectorTab>("adjustments");
+  const [cropTool, setCropToolState] = useState<CropToolMode>("box");
   const [previewCroppedInCropTab, setPreviewCroppedState] = useState(false);
 
   const [documentInfo, setDocumentInfo] = useState<DocumentInfo | null>(null);
@@ -156,7 +186,10 @@ export function usePhotoEditor() {
       if (!force && lastCrop && sameEffectiveCrop(effectiveCrop, lastCrop)) {
         return;
       }
-      lastDispatchedCropByLayerRef.current.set(layer.id, effectiveCrop);
+      lastDispatchedCropByLayerRef.current.set(
+        layer.id,
+        cloneCropParams(effectiveCrop)
+      );
       clientRef.current?.requestPreview(
         layer.id,
         layer.params,
@@ -244,7 +277,7 @@ export function usePhotoEditor() {
         previewHeight: info.previewHeight,
       };
 
-      const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
+      const neutralCrop = cloneCropParams(NEUTRAL_CROP_PARAMS);
       const bgLayer: LayerState = {
         id: layerId,
         name: file.name,
@@ -350,7 +383,7 @@ export function usePhotoEditor() {
           doc.fullHeight
         );
 
-        const neutralCrop = { ...NEUTRAL_CROP_PARAMS };
+        const neutralCrop = cloneCropParams(NEUTRAL_CROP_PARAMS);
         const overlayLayer: LayerState = {
           id: layerId,
           name: file.name,
@@ -728,7 +761,53 @@ export function usePhotoEditor() {
     }));
   }, [updateSelectedLayer]);
 
-  // Crop, Central Rotation & Planar/Z Translation
+  // Crop, Freeform Pen Crop/Mask, Central Rotation & Planar/Z Translation
+  const selectCropTool = useCallback(
+    (tool: CropToolMode) => {
+      setCropToolState(tool);
+      if (previewCroppedRef.current) {
+        setPreviewCroppedInCropTab(false);
+      }
+    },
+    [setPreviewCroppedInCropTab]
+  );
+
+  const updateFreeCrop = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          CropParamsData,
+          | "freeCropPoints"
+          | "freeCropClosed"
+          | "freeCropMode"
+          | "freeCropTrimBounds"
+        >
+      >
+    ) => {
+      updateSelectedLayer(
+        (layer) => {
+          const nextPoints = patch.freeCropPoints
+            ? patch.freeCropPoints.map((pt) => ({ x: pt.x, y: pt.y }))
+            : layer.cropParams.freeCropPoints;
+          const nextClosed =
+            (patch.freeCropClosed ?? layer.cropParams.freeCropClosed) &&
+            nextPoints.length >= 3;
+          return {
+            ...layer,
+            cropParams: {
+              ...layer.cropParams,
+              ...patch,
+              freeCropPoints: nextPoints,
+              freeCropClosed: nextClosed,
+            },
+          };
+        },
+        { renderPreview: true, forceRender: false }
+      );
+    },
+    [updateSelectedLayer]
+  );
+
   const updateCropBox = useCallback(
     (box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">) => {
       updateSelectedLayer(
@@ -744,6 +823,7 @@ export function usePhotoEditor() {
 
   const selectCropPreset = useCallback(
     (presetId: CropPresetId) => {
+      setCropToolState("box");
       if (presetId === "custom") {
         updateSelectedLayer(
           (layer) => ({ ...layer, cropPreset: "custom" }),
@@ -785,6 +865,7 @@ export function usePhotoEditor() {
 
   const applyCustomCropRatio = useCallback(
     (ratio: number, label: string) => {
+      setCropToolState("box");
       updateSelectedLayer(
         (layer) => {
           const fitted = computeCenteredAspectCrop(
@@ -833,7 +914,7 @@ export function usePhotoEditor() {
     previewCroppedRef.current = false;
     updateSelectedLayer((layer) => ({
       ...layer,
-      cropParams: { ...NEUTRAL_CROP_PARAMS },
+      cropParams: cloneCropParams(NEUTRAL_CROP_PARAMS),
       cropPreset: "free",
       customAspectRatio: null,
       customAspectLabel: "",
@@ -850,7 +931,7 @@ export function usePhotoEditor() {
       params: { ...NEUTRAL_EDIT_PARAMS },
       textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
       stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
-      cropParams: { ...NEUTRAL_CROP_PARAMS },
+      cropParams: cloneCropParams(NEUTRAL_CROP_PARAMS),
       cropPreset: "free",
       customAspectRatio: null,
       customAspectLabel: "",
@@ -1012,6 +1093,7 @@ export function usePhotoEditor() {
     textureParams,
     stylizeParams,
     cropParams,
+    cropTool,
     cropPreset,
     customAspectLabel,
     activePresetRatio,
@@ -1054,6 +1136,8 @@ export function usePhotoEditor() {
     updateStylizeParam,
     resetStylizeParam,
     resetStylizeParams,
+    selectCropTool,
+    updateFreeCrop,
     updateCropBox,
     selectCropPreset,
     applyCustomCropRatio,
