@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
-import logo from '.assets/logo.svg'
+import logo from '../assets/logo.svg'
 
 interface DropZoneProps {
   isLoading: boolean;
