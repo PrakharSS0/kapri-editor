@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import logo from '..logo.svg'
+import logo from '.assets/logo.svg'
 import {
   Download,
   Eye,
