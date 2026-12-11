@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
+import logo from '.logo.svg'
 
 interface DropZoneProps {
   isLoading: boolean;
@@ -53,11 +54,10 @@ export function DropZone({
       className="flex-1 flex items-center justify-center p-6 sm:p-12 kapri-glow"
     >
       <div
-        className={`w-full max-w-xl rounded-2xl border-2 border-dashed p-10 sm:p-14 text-center transition-all duration-150 ${
-          isDragging
-            ? "border-accent-400 bg-accent-500/10 scale-[1.01]"
-            : "border-ink-800 bg-ink-950/60 hover:border-accent-500/40"
-        }`}
+        className={`w-full max-w-xl rounded-2xl border-2 border-dashed p-10 sm:p-14 text-center transition-all duration-150 ${isDragging
+          ? "border-accent-400 bg-accent-500/10 scale-[1.01]"
+          : "border-ink-800 bg-ink-950/60 hover:border-accent-500/40"
+          }`}
       >
         <input
           ref={inputRef}
@@ -72,7 +72,7 @@ export function DropZone({
             <Loader2 className="w-8 h-8 text-accent-400 animate-spin" />
           ) : (
             <img
-              src="/logo.svg"
+              src={logo}
               alt="Kapri logo"
               width={64}
               height={64}

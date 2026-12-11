@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import logo from '..logo.svg'
 import {
   Download,
   Eye,
@@ -79,7 +80,7 @@ export function TopBar({
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-2.5">
           <img
-            src="/logo.svg"
+            src={logo}
             alt="Kapri logo"
             width={32}
             height={32}
@@ -182,11 +183,10 @@ export function TopBar({
               onPointerCancel={() => onSetComparing(false)}
               disabled={!hasEdits}
               title="Press and hold (or hold Backslash \) to compare original image"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isComparingOriginal
-                  ? "bg-accent-500/20 border-accent-500/50 text-accent-300"
-                  : "bg-ink-900 hover:bg-ink-800 border-ink-800 text-ink-300"
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${isComparingOriginal
+                ? "bg-accent-500/20 border-accent-500/50 text-accent-300"
+                : "bg-ink-900 hover:bg-ink-800 border-ink-800 text-ink-300"
+                }`}
             >
               <Eye className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Compare</span>
