@@ -495,7 +495,8 @@ impl FilterTable1D {
                     if w > 0.0 {
                         let clamped = s_idx.clamp(0, max_src) as usize;
                         // Coalesce clamped edge taps so boundary pixels stay cache-friendly
-                        if let Some(&last_idx) = self.indices.get(tap_start..).and_then(|s| s.last())
+                        if let Some(&last_idx) =
+                            self.indices.get(tap_start..).and_then(|s| s.last())
                         {
                             if last_idx == clamped {
                                 if let Some(last_w) = self.weights.last_mut() {
@@ -929,7 +930,8 @@ mod tests {
         assert_eq!(scr_id, base);
 
         // Soft Light: 50% gray (0.5) is exact neutral identity
-        let soft_neutral = evaluate_blend_rgb([0.12, 0.50, 0.82], [0.5, 0.5, 0.5], BLEND_SOFT_LIGHT);
+        let soft_neutral =
+            evaluate_blend_rgb([0.12, 0.50, 0.82], [0.5, 0.5, 0.5], BLEND_SOFT_LIGHT);
         assert!((soft_neutral[0] - 0.12).abs() < 1e-5);
         assert!((soft_neutral[1] - 0.50).abs() < 1e-5);
         assert!((soft_neutral[2] - 0.82).abs() < 1e-5);
