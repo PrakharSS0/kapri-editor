@@ -5,7 +5,9 @@ import {
   Eye,
   FolderOpen,
   HardDrive,
+  Redo2,
   RotateCcw,
+  Undo2,
   X,
   Zap,
 } from "lucide-react";
@@ -27,6 +29,10 @@ interface TopBarProps {
   onSetComparing: (comparing: boolean) => void;
   onResetAll: () => void;
   onCloseDocument: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   onOpenExport: () => void;
 }
 
@@ -46,6 +52,10 @@ export function TopBar({
   onSetComparing,
   onResetAll,
   onCloseDocument,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   onOpenExport,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,6 +154,29 @@ export function TopBar({
 
         {metadata && (
           <>
+            <div className="inline-flex items-center rounded-lg border border-ink-800 bg-ink-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+                className="px-2.5 py-1.5 text-ink-300 hover:bg-ink-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+                aria-label="Redo"
+                className="px-2.5 py-1.5 text-ink-300 hover:bg-ink-800 border-l border-ink-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <button
               type="button"
               onPointerDown={() => onSetComparing(true)}

@@ -60,6 +60,10 @@ export function App() {
     uploadImage,
     addOverlayImage,
     closeDocument,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
     selectLayer,
     toggleLayerVisibility,
     moveLayerUp,
@@ -144,6 +148,53 @@ export function App() {
     return () => window.removeEventListener("keydown", handleEsc);
   }, [isCurvesEyedropperActive, setIsCurvesEyedropperActive]);
 
+  // Keyboard shortcuts: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y = redo
+  useEffect(() => {
+    const handleHistoryKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === "z" && !e.shiftKey;
+      const isRedo = key === "y" || (key === "z" && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+
+      // Leave native text undo to text fields; sliders / checkboxes still use editor undo.
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        if (target.isContentEditable || target.tagName === "TEXTAREA") return;
+        if (target.tagName === "INPUT") {
+          const type = (target as HTMLInputElement).type;
+          const nonText = ["range", "checkbox", "radio", "button", "color", "file"];
+          if (!nonText.includes(type)) return;
+        }
+      }
+
+      if (
+        !documentInfo ||
+        isLoadingImage ||
+        isAddingLayer ||
+        isExporting ||
+        isExportDialogOpen
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (isUndo) undo();
+      else redo();
+    };
+
+    window.addEventListener("keydown", handleHistoryKey);
+    return () => window.removeEventListener("keydown", handleHistoryKey);
+  }, [
+    documentInfo,
+    isLoadingImage,
+    isAddingLayer,
+    isExporting,
+    isExportDialogOpen,
+    undo,
+    redo,
+  ]);
+
   // Keyboard shortcut: Backspace deletes the selected OVERLAY layer (never the base image)
   useEffect(() => {
     const handleDeleteKey = (e: KeyboardEvent) => {
@@ -204,6 +255,10 @@ export function App() {
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
         onCloseDocument={closeDocument}
+        canUndo={canUndo && !isLoadingImage && !isAddingLayer && !isExporting}
+        canRedo={canRedo && !isLoadingImage && !isAddingLayer && !isExporting}
+        onUndo={undo}
+        onRedo={redo}
         onOpenExport={() => setIsExportDialogOpen(true)}
       />
 

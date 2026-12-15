@@ -4,9 +4,25 @@ import { decodeImageFile } from "../engine/decode";
 import { exportFullResFrame, stripFileExtension } from "../engine/export";
 import { DEFAULT_BLEND_MODE, type BlendMode } from "../types/blend";
 import {
+  LinearHistory,
+  sameLayerOrder,
+  sameLayersAsSnapshot,
+  sameRenderInputs,
+  snapshotDoc,
+  type DocSnapshot,
+} from "../engine/history";
+
+/** Max undo steps kept (each step is a handful of shared object references, no pixels). */
+const HISTORY_CAPACITY = 100;
+/** Removed / undone-added layers keep their WASM engine alive so undo is instant; bounded. */
+const MAX_HIDDEN_LAYERS = 3;
+/** Non-pointer continuous edits (e.g. holding arrow keys on a focused slider) coalesce within this window. */
+const KEY_COALESCE_MS = 350;
+import {
   clearPersistedSession,
   deleteLayerAsset,
   loadPersistedSession,
+  pruneLayerAssetsExcept,
   resetAndSaveBackgroundAsset,
   saveLayerAsset,
   saveSessionManifest,
@@ -261,6 +277,311 @@ export function usePhotoEditor() {
     },
     []
   );
+
+  // ---------------------------------------------------------------------------
+  // Linear undo / redo. Only parameter snapshots are stored; pixels stay in WASM.
+  // ---------------------------------------------------------------------------
+  const [history] = useState(() => new LinearHistory(HISTORY_CAPACITY));
+  const [historyFlags, setHistoryFlags] = useState({
+    canUndo: false,
+    canRedo: false,
+  });
+  /** State as of the last closed gesture: the "before" image of the next edit. */
+  const settledRef = useRef<DocSnapshot | null>(null);
+  /** Last editable state seen by the history watcher (filters out pixel-only `onPreviewFrame` updates). */
+  const lastObservedRef = useRef<DocSnapshot | null>(null);
+  const gestureOpenRef = useRef(false);
+  const isPointerDownRef = useRef(false);
+  const historyTimerRef = useRef<number | null>(null);
+  /** Layers not in the document right now whose WASM engines are kept for undo/redo. */
+  const hiddenLayersRef = useRef<Map<string, LayerState>>(new Map());
+
+  const syncHistoryFlags = useCallback(() => {
+    const canUndo = history.canUndo;
+    const canRedo = history.canRedo;
+    setHistoryFlags((prev) =>
+      prev.canUndo === canUndo && prev.canRedo === canRedo
+        ? prev
+        : { canUndo, canRedo }
+    );
+  }, [history]);
+
+  const releaseHiddenLayer = useCallback((layerId: string) => {
+    hiddenLayersRef.current.delete(layerId);
+    lastDispatchedCropByLayerRef.current.delete(layerId);
+    clientRef.current?.removeLayer(layerId);
+    void deleteLayerAsset(layerId);
+  }, []);
+
+  /** Free engines no history step can reach any more, and enforce the hidden-engine cap. */
+  const collectHiddenLayers = useCallback(() => {
+    const hidden = hiddenLayersRef.current;
+    while (hidden.size > MAX_HIDDEN_LAYERS) {
+      const oldest = hidden.keys().next().value as string;
+      history.pruneThroughLayer(oldest);
+      releaseHiddenLayer(oldest);
+    }
+    if (hidden.size === 0) return;
+    const referenced = history.referencedLayerIds();
+    for (const id of [...hidden.keys()]) {
+      if (!referenced.has(id)) releaseHiddenLayer(id);
+    }
+  }, [history, releaseHiddenLayer]);
+
+  const clearHistoryTimer = useCallback(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+  }, []);
+
+  /** Close the open gesture: the live state becomes the new "settled" baseline. */
+  const commitGesture = useCallback(() => {
+    clearHistoryTimer();
+    gestureOpenRef.current = false;
+    const current = layersRef.current;
+    const snap =
+      current.length === 0
+        ? null
+        : snapshotDoc(current, selectedLayerIdRef.current);
+    settledRef.current = snap;
+    lastObservedRef.current = snap;
+  }, [clearHistoryTimer]);
+
+  const scheduleCommit = useCallback(
+    (delayMs: number) => {
+      clearHistoryTimer();
+      historyTimerRef.current = window.setTimeout(commitGesture, delayMs);
+    },
+    [clearHistoryTimer, commitGesture]
+  );
+
+  /** New document (upload / restore / close): history never spans documents. */
+  const resetHistory = useCallback(() => {
+    clearHistoryTimer();
+    history.clear();
+    settledRef.current = null;
+    lastObservedRef.current = null;
+    gestureOpenRef.current = false;
+    isPointerDownRef.current = false;
+    // Their engines are released by the caller (clearExisting / clearAllLayers).
+    hiddenLayersRef.current.clear();
+    syncHistoryFlags();
+  }, [clearHistoryTimer, history, syncHistoryFlags]);
+
+  /**
+   * Detect edits centrally instead of instrumenting every mutator. Preview-frame updates only
+   * replace pixel/histogram fields, so `sameLayersAsSnapshot(lastObservedRef, layers)` hits the
+   * reference-equality fast path in O(layers) and neither pushes nor extends any timer.
+   */
+  useEffect(() => {
+    if (layers.length === 0) {
+      settledRef.current = null;
+      lastObservedRef.current = null;
+      return;
+    }
+    const settled = settledRef.current;
+    if (!settled) {
+      const initial = snapshotDoc(layers, selectedLayerIdRef.current);
+      settledRef.current = initial;
+      lastObservedRef.current = initial;
+      return;
+    }
+
+    // Ignore worker preview-frame / histogram callbacks where no editable parameter changed
+    if (
+      lastObservedRef.current &&
+      sameLayersAsSnapshot(lastObservedRef.current, layers)
+    ) {
+      return;
+    }
+
+    const nextSnap = snapshotDoc(layers, selectedLayerIdRef.current);
+    lastObservedRef.current = nextSnap;
+
+    // Layer additions, deletions, and z-order moves are always distinct atomic undo steps
+    if (!sameLayerOrder(settled, layers)) {
+      history.push(settled);
+      clearHistoryTimer();
+      gestureOpenRef.current = false;
+      settledRef.current = nextSnap;
+      collectHiddenLayers();
+      syncHistoryFlags();
+      return;
+    }
+
+    if (gestureOpenRef.current) {
+      if (!isPointerDownRef.current) {
+        scheduleCommit(KEY_COALESCE_MS);
+      }
+      return;
+    }
+
+    if (sameLayersAsSnapshot(settled, layers)) return;
+
+    history.push(settled);
+    gestureOpenRef.current = true;
+    if (!isPointerDownRef.current) {
+      scheduleCommit(KEY_COALESCE_MS);
+    }
+    collectHiddenLayers();
+    syncHistoryFlags();
+  }, [
+    layers,
+    history,
+    clearHistoryTimer,
+    scheduleCommit,
+    collectHiddenLayers,
+    syncHistoryFlags,
+  ]);
+
+  // Keep the idle baseline's selectedLayerId aligned when the user switches layers without editing
+  useEffect(() => {
+    if (!gestureOpenRef.current && settledRef.current) {
+      if (settledRef.current.selectedLayerId !== selectedLayerId) {
+        settledRef.current = { ...settledRef.current, selectedLayerId };
+        if (lastObservedRef.current) {
+          lastObservedRef.current = {
+            ...lastObservedRef.current,
+            selectedLayerId,
+          };
+        }
+      }
+    }
+  }, [selectedLayerId]);
+
+  useEffect(() => {
+    // A new press closes any prior gesture; releasing closes the active drag gesture immediately.
+    const onPointerDown = () => {
+      isPointerDownRef.current = true;
+      if (gestureOpenRef.current) commitGesture();
+    };
+    const onPointerRelease = () => {
+      isPointerDownRef.current = false;
+      if (gestureOpenRef.current) commitGesture();
+    };
+    const onDiscreteKey = (e: KeyboardEvent) => {
+      if (
+        gestureOpenRef.current &&
+        (e.key === "Backspace" ||
+          e.key === "Delete" ||
+          e.key === "Enter" ||
+          e.key === "Escape")
+      ) {
+        commitGesture();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", onPointerRelease, true);
+    window.addEventListener("pointercancel", onPointerRelease, true);
+    window.addEventListener("keydown", onDiscreteKey, true);
+    window.addEventListener("blur", onPointerRelease);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerRelease, true);
+      window.removeEventListener("pointercancel", onPointerRelease, true);
+      window.removeEventListener("keydown", onDiscreteKey, true);
+      window.removeEventListener("blur", onPointerRelease);
+      clearHistoryTimer();
+    };
+  }, [commitGesture, clearHistoryTimer]);
+
+  /**
+   * Replace the live parameter state with `target`. Pixels are untouched: the engines already
+   * hold the source image, so each layer whose render inputs changed is simply re-rendered.
+   * `settledRef` is updated here, so applying a step never records a new step.
+   */
+  const applySnapshot = useCallback(
+    (target: DocSnapshot): boolean => {
+      const current = layersRef.current;
+      const hidden = hiddenLayersRef.current;
+      const currentById = new Map(current.map((l) => [l.id, l] as const));
+
+      const next: LayerState[] = [];
+      const rerender = new Set<string>();
+      for (const snap of target.layers) {
+        const source = currentById.get(snap.id) ?? hidden.get(snap.id);
+        if (!source) continue;
+        next.push({
+          ...snap,
+          originalPreview: source.originalPreview,
+          editedPreview: source.editedPreview,
+          curvesHistogram: source.curvesHistogram,
+          preCurveProbe: source.preCurveProbe,
+        });
+        if (!currentById.has(snap.id) || !sameRenderInputs(snap, source)) {
+          rerender.add(snap.id);
+        }
+      }
+      if (next.length === 0) return false;
+
+      const keep = new Set(next.map((l) => l.id));
+      for (const l of current) {
+        if (!keep.has(l.id)) hidden.set(l.id, l);
+      }
+      for (const id of keep) hidden.delete(id);
+
+      const prevSelected = selectedLayerIdRef.current;
+      const nextSelected =
+        target.selectedLayerId && keep.has(target.selectedLayerId)
+          ? target.selectedLayerId
+          : next[0].id;
+
+      layersRef.current = next;
+      selectedLayerIdRef.current = nextSelected;
+      setLayers(next);
+      setSelectedLayerId(nextSelected);
+      setPreviewBlendMode(null);
+
+      if (
+        prevSelected !== nextSelected &&
+        tabRef.current === "crop" &&
+        !previewCroppedRef.current
+      ) {
+        if (prevSelected) rerender.add(prevSelected);
+        rerender.add(nextSelected);
+      }
+      for (const layer of next) {
+        if (rerender.has(layer.id)) {
+          dispatchLayerPreview(
+            layer,
+            nextSelected,
+            tabRef.current,
+            previewCroppedRef.current,
+            true
+          );
+        }
+      }
+
+      clearHistoryTimer();
+      gestureOpenRef.current = false;
+      isPointerDownRef.current = false;
+      const appliedSnap = snapshotDoc(next, nextSelected);
+      settledRef.current = appliedSnap;
+      lastObservedRef.current = appliedSnap;
+      collectHiddenLayers();
+      return true;
+    },
+    [clearHistoryTimer, collectHiddenLayers, dispatchLayerPreview]
+  );
+
+  const stepHistory = useCallback(
+    (direction: "undo" | "redo") => {
+      commitGesture();
+      const settled = settledRef.current;
+      if (!settled) return;
+      const target =
+        direction === "undo" ? history.undo(settled) : history.redo(settled);
+      if (target && !applySnapshot(target)) {
+        history.clear();
+      }
+      syncHistoryFlags();
+    },
+    [applySnapshot, commitGesture, history, syncHistoryFlags]
+  );
+
+  const undo = useCallback(() => stepHistory("undo"), [stepHistory]);
+  const redo = useCallback(() => stepHistory("redo"), [stepHistory]);
 
   const flushSessionSave = useCallback(async () => {
     if (saveTimerRef.current !== null) {
@@ -538,8 +859,10 @@ export function usePhotoEditor() {
         cropToolRef.current = manifest.cropTool;
         previewCroppedRef.current = manifest.previewCroppedInCropTab;
 
+        resetHistory();
         setDocumentInfo(restoredDoc);
         setLayers(restoredLayers);
+        void pruneLayerAssetsExcept(restoredLayers.map((l) => l.id));
         setSelectedLayerId(restoredSelectedId);
         setActiveTabState(manifest.activeTab);
         setCropToolState(manifest.cropTool);
@@ -729,6 +1052,7 @@ export function usePhotoEditor() {
       selectedLayerIdRef.current = layerId;
 
       setDocumentInfo(nextDoc);
+      resetHistory();
       setLayers([bgLayer]);
       setSelectedLayerId(layerId);
       setPreviewBlendMode(null);
@@ -966,9 +1290,11 @@ export function usePhotoEditor() {
       const removedIdx = current.findIndex((l) => l.id === layerId);
       if (removedIdx === -1 || current[removedIdx].isBackground) return;
 
-      clientRef.current?.removeLayer(layerId);
+      // Soft delete: keep the WASM engine alive so Ctrl+Z restores the layer instantly.
+      // It is released by collectHiddenLayers() once no history step can reach it.
+      hiddenLayersRef.current.set(layerId, current[removedIdx]);
       lastDispatchedCropByLayerRef.current.delete(layerId);
-      void deleteLayerAsset(layerId);
+      // (persisted source asset is deleted together with the engine, see releaseHiddenLayer)
 
       const nextLayers = current.filter((l) => l.id !== layerId);
       layersRef.current = nextLayers;
@@ -1641,6 +1967,7 @@ export function usePhotoEditor() {
     previewCroppedRef.current = false;
 
     setDocumentInfo(null);
+    resetHistory();
     setLayers([]);
     setSelectedLayerId(null);
     setPreviewBlendMode(null);
@@ -1709,6 +2036,10 @@ export function usePhotoEditor() {
     uploadImage,
     addOverlayImage,
     closeDocument,
+    undo,
+    redo,
+    canUndo: historyFlags.canUndo,
+    canRedo: historyFlags.canRedo,
     selectLayer,
     toggleLayerVisibility,
     moveLayerUp,

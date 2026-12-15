@@ -172,6 +172,29 @@ export async function saveSessionManifest(
 }
 
 /**
+ * Remove any `"KPIM"` binary image containers whose `layerId` is no longer in `keepLayerIds`
+ * (e.g. soft-deleted layers kept in memory for Undo before a browser reload).
+ */
+export async function pruneLayerAssetsExcept(
+  keepLayerIds: readonly string[]
+): Promise<boolean> {
+  const db = await openSessionDb();
+  if (!db) return false;
+  const keep = new Set(keepLayerIds);
+  return runTx(db, [STORE_ASSETS], "readwrite", (tx) => {
+    const store = tx.objectStore(STORE_ASSETS);
+    const keysReq = store.getAllKeys();
+    keysReq.onsuccess = () => {
+      for (const key of keysReq.result) {
+        if (typeof key !== "string" || !keep.has(key)) {
+          store.delete(key);
+        }
+      }
+    };
+  });
+}
+
+/**
  * Wipe both the active session manifest and all persisted WASM layer image containers.
  */
 export async function clearPersistedSession(): Promise<boolean> {
