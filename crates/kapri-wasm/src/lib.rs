@@ -7,8 +7,8 @@ pub mod session;
 
 use buffers::ResolutionBuffers;
 pub use effects::{
-    blend::LayerCompositor, crop::CropParams, stylize::StylizeParams, texture::TextureParams,
-    tone::EditParams,
+    blend::LayerCompositor, crop::CropParams, curves::CurvesParams, stylize::StylizeParams,
+    texture::TextureParams, tone::EditParams,
 };
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
@@ -66,7 +66,7 @@ impl PhotoEditorEngine {
         // Compute aspect-preserving preview dimensions
         let max_edge = width.max(height);
         let preview_buffers = if max_edge <= clamped_preview_max {
-            ResolutionBuffers::from_rgba8(&full_rgba)?
+            ResolutionBuffers::from_rgba8(&full_rgba, true)?
         } else {
             let scale = clamped_preview_max as f32 / max_edge as f32;
             let prev_size = ImageSize {
@@ -75,10 +75,10 @@ impl PhotoEditorEngine {
             };
             let mut prev_rgba = Image::<u8, 4>::from_size_val(prev_size, 0)?;
             resize_fast_u8(&full_rgba, &mut prev_rgba, InterpolationMode::Bilinear)?;
-            ResolutionBuffers::from_rgba8(&prev_rgba)?
+            ResolutionBuffers::from_rgba8(&prev_rgba, true)?
         };
 
-        let full_buffers = ResolutionBuffers::from_rgba8(&full_rgba)?;
+        let full_buffers = ResolutionBuffers::from_rgba8(&full_rgba, false)?;
 
         Ok(Self {
             full: full_buffers,
@@ -126,16 +126,17 @@ impl PhotoEditorEngine {
         self.preview.out_height()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture + stylize pass on the preview buffer.
+    /// Execute the geometric + Linear-RGB tone/color + texture + curves + stylize pass on the preview buffer.
     pub fn render_preview(
         &mut self,
         params: &EditParams,
+        curves: &CurvesParams,
         texture: &TextureParams,
         stylize: &StylizeParams,
         crop: &CropParams,
     ) -> Result<(), JsError> {
         self.preview
-            .render_pipeline(*params, *texture, *stylize, crop, 1.0)?;
+            .render_pipeline(*params, curves, *texture, *stylize, crop, 1.0)?;
         Ok(())
     }
 
@@ -149,10 +150,57 @@ impl PhotoEditorEngine {
         self.preview.rgba_out.as_slice().len()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture + stylize pass on the full-resolution buffer.
+    /// Pointer to the packed `[R(256), G(256), B(256), Luma(256)]` `u32` pre-curve histogram in WASM memory.
+    pub fn preview_histogram_ptr(&self) -> *const u32 {
+        match self.preview.curves_stats() {
+            Some(stats) => stats.packed_histogram_slice().as_ptr(),
+            None => std::ptr::null(),
+        }
+    }
+
+    /// Number of `u32` elements in the packed pre-curve histogram (`1024`).
+    pub fn preview_histogram_len(&self) -> usize {
+        match self.preview.curves_stats() {
+            Some(stats) => stats.packed_histogram_slice().len(),
+            None => 0,
+        }
+    }
+
+    /// Pointer to the downsampled (`<= 256px`) pre-curve `RGB8` probe buffer inside WASM memory.
+    pub fn preview_probe_rgb_ptr(&self) -> *const u8 {
+        match self.preview.curves_stats() {
+            Some(stats) => stats.probe_rgb8_slice().as_ptr(),
+            None => std::ptr::null(),
+        }
+    }
+
+    /// Byte length of the pre-curve `RGB8` probe buffer (`probe_width * probe_height * 3`).
+    pub fn preview_probe_rgb_len(&self) -> usize {
+        match self.preview.curves_stats() {
+            Some(stats) => stats.probe_rgb8_slice().len(),
+            None => 0,
+        }
+    }
+
+    /// Width of the pre-curve `RGB8` probe grid.
+    pub fn preview_probe_width(&self) -> usize {
+        self.preview
+            .curves_stats()
+            .map_or(0, |stats| stats.probe_width())
+    }
+
+    /// Height of the pre-curve `RGB8` probe grid.
+    pub fn preview_probe_height(&self) -> usize {
+        self.preview
+            .curves_stats()
+            .map_or(0, |stats| stats.probe_height())
+    }
+
+    /// Execute the geometric + Linear-RGB tone/color + texture + curves + stylize pass on the full-resolution buffer.
     pub fn render_full(
         &mut self,
         params: &EditParams,
+        curves: &CurvesParams,
         texture: &TextureParams,
         stylize: &StylizeParams,
         crop: &CropParams,
@@ -165,7 +213,7 @@ impl PhotoEditorEngine {
             .max(1) as f32;
         let res_scale = (full_max / prev_max).max(1.0);
         self.full
-            .render_pipeline(*params, *texture, *stylize, crop, res_scale)?;
+            .render_pipeline(*params, curves, *texture, *stylize, crop, res_scale)?;
         Ok(())
     }
 
@@ -201,14 +249,15 @@ mod tests {
         assert_eq!(engine.preview_height(), 50);
 
         let params = EditParams::new(0.05, 0.5, 1.2, 0.3, 0.1, -0.2, 0.1, -0.1, false);
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
         engine
-            .render_preview(&params, &texture, &stylize, &crop)
+            .render_preview(&params, &curves, &texture, &stylize, &crop)
             .expect("preview render should succeed");
         engine
-            .render_full(&params, &texture, &stylize, &crop)
+            .render_full(&params, &curves, &texture, &stylize, &crop)
             .expect("full render should succeed");
 
         assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
@@ -231,14 +280,15 @@ mod tests {
         // 1:1 square center crop on 200x100 -> 100x100 full, 50x50 preview, rotated 15 deg + Z zoom
         let crop = CropParams::new(0.25, 0.0, 0.50, 1.0, 15.0, 0.05, -0.05, 0.25);
         let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
 
         engine
-            .render_preview(&neutral, &texture, &stylize, &crop)
+            .render_preview(&neutral, &curves, &texture, &stylize, &crop)
             .expect("cropped preview should render");
         engine
-            .render_full(&neutral, &texture, &stylize, &crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &crop)
             .expect("cropped full-res should render");
 
         assert_eq!(engine.preview_out_width(), 50);
@@ -264,12 +314,13 @@ mod tests {
             invert: true,
             ..EditParams::neutral()
         };
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
 
         engine
-            .render_full(&invert_only, &texture, &stylize, &crop)
+            .render_full(&invert_only, &curves, &texture, &stylize, &crop)
             .expect("invert render should succeed");
 
         let out =
@@ -300,6 +351,7 @@ mod tests {
         let mut engine =
             PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
         let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let crop = CropParams::neutral();
 
@@ -325,7 +377,7 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &texture, &stylize, &crop)
+                .render_full(&neutral, &curves, &texture, &stylize, &crop)
                 .expect("monochrome dither render should succeed");
 
             let out = unsafe {
@@ -362,7 +414,7 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &texture, &stylize, &crop)
+                .render_full(&neutral, &curves, &texture, &stylize, &crop)
                 .expect("picked palette render should succeed");
 
             let out = unsafe {
@@ -397,6 +449,7 @@ mod tests {
         let mut engine =
             PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
         let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let crop = CropParams::neutral();
 
@@ -413,7 +466,7 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &texture, &mono_halftone, &crop)
+            .render_full(&neutral, &curves, &texture, &mono_halftone, &crop)
             .expect("mono halftone render should succeed");
         let out_mono =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -436,7 +489,7 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &texture, &cmyk_halftone, &crop)
+            .render_full(&neutral, &curves, &texture, &cmyk_halftone, &crop)
             .expect("cmyk halftone render should succeed");
         let out_cmyk =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -458,12 +511,13 @@ mod tests {
         let mut engine =
             PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
         let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let rotated = CropParams::new(0.0, 0.0, 1.0, 1.0, 45.0, 0.0, 0.0, 0.0);
 
         engine
-            .render_full(&neutral, &texture, &stylize, &rotated)
+            .render_full(&neutral, &curves, &texture, &stylize, &rotated)
             .expect("rotated render should succeed");
 
         let out =
@@ -487,6 +541,7 @@ mod tests {
         let mut engine =
             PhotoEditorEngine::new(&rgba, width, height, 80).expect("engine should initialize");
         let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
 
@@ -496,10 +551,10 @@ mod tests {
         inside_crop.set_free_crop_polygon(&triangle, false, true);
 
         engine
-            .render_preview(&neutral, &texture, &stylize, &inside_crop)
+            .render_preview(&neutral, &curves, &texture, &stylize, &inside_crop)
             .expect("inside preview should render");
         engine
-            .render_full(&neutral, &texture, &stylize, &inside_crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &inside_crop)
             .expect("inside full should render");
 
         assert_eq!(engine.preview_out_width(), 40);
@@ -519,7 +574,7 @@ mod tests {
         let mut outside_crop = CropParams::neutral();
         outside_crop.set_free_crop_polygon(&triangle, true, true);
         engine
-            .render_full(&neutral, &texture, &stylize, &outside_crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &outside_crop)
             .expect("outside full should render");
 
         assert_eq!(engine.full_out_width(), 160);
@@ -536,10 +591,63 @@ mod tests {
         // Clearing back to neutral restores full opaque 160x160
         let reset = CropParams::neutral();
         engine
-            .render_full(&neutral, &texture, &stylize, &reset)
+            .render_full(&neutral, &curves, &texture, &stylize, &reset)
             .expect("neutral reset should render");
         let out_reset =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
         assert_eq!(out_reset[hole_idx + 3], 255);
+    }
+
+    #[test]
+    fn engine_applies_curves_and_exposes_pre_curve_histogram_and_probe() {
+        let rgba: Vec<u8> = vec![
+            0, 0, 0, 255, // pure black
+            128, 128, 128, 255, // mid-gray
+            255, 255, 255, 255, // pure white
+        ];
+        let mut engine = PhotoEditorEngine::new(&rgba, 3, 1, 64).expect("engine should initialize");
+        assert_eq!(engine.preview_histogram_len(), 1024);
+        assert_eq!(engine.preview_probe_width(), 3);
+        assert_eq!(engine.preview_probe_height(), 1);
+        assert_eq!(engine.preview_probe_rgb_len(), 9);
+
+        // Matte lift on Master (0 -> 0.10, 1 -> 0.90) + Red boost in midtones + Blue drop in midtones
+        let curves = CurvesParams::new(
+            &[0.0, 0.10, 1.0, 0.90],
+            &[0.0, 0.0, 0.5, 0.70, 1.0, 1.0],
+            &[0.0, 0.0, 1.0, 1.0],
+            &[0.0, 0.0, 0.5, 0.30, 1.0, 1.0],
+        );
+        let neutral = EditParams::neutral();
+        let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
+        let crop = CropParams::neutral();
+
+        engine
+            .render_preview(&neutral, &curves, &texture, &stylize, &crop)
+            .expect("curves preview should render");
+        engine
+            .render_full(&neutral, &curves, &texture, &stylize, &crop)
+            .expect("curves full should render");
+
+        let out =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        // Matte black lifted to ~26 (0.10 * 255)
+        assert!((out[0] as i32 - 26).abs() <= 2);
+        // Mid-gray shifts warm (R > G > B)
+        assert!(out[4] > out[5] && out[5] > out[6]);
+        // Matte white pulled down to ~230 (0.90 * 255)
+        assert!((out[8] as i32 - 230).abs() <= 2);
+
+        // Pre-curve probe still holds un-curved black (0), mid-gray (~128), and white (255)!
+        let probe = unsafe {
+            std::slice::from_raw_parts(
+                engine.preview_probe_rgb_ptr(),
+                engine.preview_probe_rgb_len(),
+            )
+        };
+        assert_eq!(probe[0], 0);
+        assert!((probe[3] as i32 - 128).abs() <= 1);
+        assert_eq!(probe[6], 255);
     }
 }

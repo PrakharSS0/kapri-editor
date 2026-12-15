@@ -1,6 +1,7 @@
-import { Crop, EyeOff, Sliders, WandSparkles } from "lucide-react";
+import { Crop, EyeOff, Sliders, Spline, WandSparkles } from "lucide-react";
 import { AdjustmentsPanel } from "./AdjustmentsPanel";
 import { CropPanel } from "./CropPanel";
+import { CurvesPanel } from "./CurvesPanel";
 import { EffectsPanel } from "./EffectsPanel";
 import type {
   CropParamsData,
@@ -8,6 +9,14 @@ import type {
   CropToolMode,
   CropTransformKey,
 } from "../types/crop";
+import type {
+  CurveChannel,
+  CurvePoint,
+  CurvePresetId,
+  CurvesHistogramData,
+  CurvesParamsData,
+  SampledPreCurveTone,
+} from "../types/curves";
 import type { EditParamsData, InspectorTab } from "../types/editor";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
@@ -19,6 +28,11 @@ interface InspectorSidebarProps {
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   params: EditParamsData;
+  curvesParams: CurvesParamsData;
+  curvesHistogram: CurvesHistogramData | null;
+  activeCurveChannel: CurveChannel;
+  isCurvesEyedropperActive: boolean;
+  eyedropperHoverTone: SampledPreCurveTone | null;
   textureParams: TextureParamsData;
   stylizeParams: StylizeParamsData;
   cropParams: CropParamsData;
@@ -28,6 +42,7 @@ interface InspectorSidebarProps {
   croppedDimensions: { width: number; height: number };
   previewCroppedInCropTab: boolean;
   hasToneOrColorEdits: boolean;
+  hasCurvesEdits: boolean;
   hasStylizeEdits: boolean;
   hasCropOrTransformEdits: boolean;
   disabled: boolean;
@@ -42,6 +57,15 @@ interface InspectorSidebarProps {
   ) => void;
   onResetTextureParam: (key: keyof TextureParamsData) => void;
   onResetToneAndColor: () => void;
+  onSelectCurveChannel: (channel: CurveChannel) => void;
+  onToggleCurvesEyedropper: (active: boolean) => void;
+  onChangeCurveChannelPoints: (
+    channel: CurveChannel,
+    points: readonly CurvePoint[]
+  ) => void;
+  onResetCurveChannel: (channel: CurveChannel) => void;
+  onApplyCurvePreset: (preset: CurvePresetId) => void;
+  onResetCurves: () => void;
   onChangeStylizeParam: <K extends keyof StylizeParamsData>(
     key: K,
     value: StylizeParamsData[K]
@@ -78,6 +102,11 @@ export function InspectorSidebar({
   activeTab,
   onSelectTab,
   params,
+  curvesParams,
+  curvesHistogram,
+  activeCurveChannel,
+  isCurvesEyedropperActive,
+  eyedropperHoverTone,
   textureParams,
   stylizeParams,
   cropParams,
@@ -87,6 +116,7 @@ export function InspectorSidebar({
   croppedDimensions,
   previewCroppedInCropTab,
   hasToneOrColorEdits,
+  hasCurvesEdits,
   hasStylizeEdits,
   hasCropOrTransformEdits,
   disabled,
@@ -95,6 +125,12 @@ export function InspectorSidebar({
   onChangeTextureParam,
   onResetTextureParam,
   onResetToneAndColor,
+  onSelectCurveChannel,
+  onToggleCurvesEyedropper,
+  onChangeCurveChannelPoints,
+  onResetCurveChannel,
+  onApplyCurvePreset,
+  onResetCurves,
   onChangeStylizeParam,
   onResetStylizeParam,
   onResetStylize,
@@ -137,28 +173,46 @@ export function InspectorSidebar({
         )}
       </div>
 
-      {/* Top Mode Switcher: Adjust vs Effects vs Crop */}
+      {/* Top Mode Switcher: Adjust · Curves · Effects · Crop */}
       <div className="p-2 border-b border-ink-800/80 shrink-0">
         <div
           role="tablist"
           aria-label="Editor tool sections"
-          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-ink-900/90 border border-ink-800/80"
+          className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-ink-900/90 border border-ink-800/80"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "adjustments"}
             onClick={() => onSelectTab("adjustments")}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
               activeTab === "adjustments"
                 ? "bg-ink-800 text-accent-300 shadow-xs"
                 : "text-ink-400 hover:text-ink-200"
             }`}
           >
-            <Sliders className="w-3.5 h-3.5" />
+            <Sliders className="w-3.5 h-3.5 shrink-0" />
             <span>Adjust</span>
             {hasToneOrColorEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "curves"}
+            onClick={() => onSelectTab("curves")}
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+              activeTab === "curves"
+                ? "bg-ink-800 text-accent-300 shadow-xs"
+                : "text-ink-400 hover:text-ink-200"
+            }`}
+          >
+            <Spline className="w-3.5 h-3.5 shrink-0" />
+            <span>Curves</span>
+            {hasCurvesEdits && (
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
             )}
           </button>
 
@@ -167,16 +221,16 @@ export function InspectorSidebar({
             role="tab"
             aria-selected={activeTab === "effects"}
             onClick={() => onSelectTab("effects")}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
               activeTab === "effects"
                 ? "bg-ink-800 text-accent-300 shadow-xs"
                 : "text-ink-400 hover:text-ink-200"
             }`}
           >
-            <WandSparkles className="w-3.5 h-3.5" />
+            <WandSparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Effects</span>
             {hasStylizeEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
             )}
           </button>
 
@@ -185,16 +239,16 @@ export function InspectorSidebar({
             role="tab"
             aria-selected={activeTab === "crop"}
             onClick={() => onSelectTab("crop")}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
               activeTab === "crop"
                 ? "bg-ink-800 text-accent-300 shadow-xs"
                 : "text-ink-400 hover:text-ink-200"
             }`}
           >
-            <Crop className="w-3.5 h-3.5" />
+            <Crop className="w-3.5 h-3.5 shrink-0" />
             <span>Crop</span>
             {hasCropOrTransformEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
             )}
           </button>
         </div>
@@ -212,6 +266,22 @@ export function InspectorSidebar({
           onChangeTexture={onChangeTextureParam}
           onResetTexture={onResetTextureParam}
           onResetSection={onResetToneAndColor}
+        />
+      ) : activeTab === "curves" ? (
+        <CurvesPanel
+          curves={curvesParams}
+          histogram={curvesHistogram}
+          activeChannel={activeCurveChannel}
+          isEyedropperActive={isCurvesEyedropperActive}
+          eyedropperTone={eyedropperHoverTone}
+          hasEdits={hasCurvesEdits}
+          disabled={disabled}
+          onSelectChannel={onSelectCurveChannel}
+          onToggleEyedropper={onToggleCurvesEyedropper}
+          onChangeChannelPoints={onChangeCurveChannelPoints}
+          onResetChannel={onResetCurveChannel}
+          onApplyPreset={onApplyCurvePreset}
+          onResetAllCurves={onResetCurves}
         />
       ) : activeTab === "effects" ? (
         <EffectsPanel
@@ -249,7 +319,9 @@ export function InspectorSidebar({
             ? cropTool === "pen"
               ? "Click points to trace · Enter closes"
               : "Drag handles or sliders to frame"
-            : "Double-click any slider to reset"}
+            : activeTab === "curves"
+              ? "Click to add point · Double-click removes"
+              : "Double-click any slider to reset"}
         </span>
         <kbd className="px-1.5 py-0.5 rounded bg-ink-900 border border-ink-800 font-mono text-[10px] text-ink-400">
           Hold \

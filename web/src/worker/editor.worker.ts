@@ -2,6 +2,7 @@
 
 import init, {
   CropParams,
+  CurvesParams,
   EditParams,
   LayerCompositor,
   PhotoEditorEngine,
@@ -17,6 +18,11 @@ import wasmUrl from "../wasm/pkg/kapri_wasm_bg.wasm?url";
 import { blendModeToCode, codeToBlendMode } from "../types/blend";
 import type { CropParamsData, NormalizedPoint } from "../types/crop";
 import {
+  flattenCurvePoints,
+  unflattenCurvePoints,
+  type CurvesParamsData,
+} from "../types/curves";
+import {
   codeToColorSelection,
   codeToDitherMode,
   codeToHalftoneMode,
@@ -30,6 +36,7 @@ import type {
   EditParamsData,
   EncodedLayerStateItem,
   FramePayload,
+  PreviewCurvesStatsPayload,
   RestoredLayerStatePayload,
   WorkerRequest,
   WorkerResponse,
@@ -73,6 +80,15 @@ function buildWasmEditParams(params: EditParamsData): EditParams {
     params.whites,
     params.blacks,
     params.invert
+  );
+}
+
+function buildWasmCurvesParams(curves: CurvesParamsData): CurvesParams {
+  return new CurvesParams(
+    flattenCurvePoints(curves.rgb),
+    flattenCurvePoints(curves.r),
+    flattenCurvePoints(curves.g),
+    flattenCurvePoints(curves.b)
   );
 }
 
@@ -149,6 +165,32 @@ function copyFrameFromWasmMemory(
   };
 }
 
+function copyCurvesStatsFromWasmMemory(
+  memory: WebAssembly.Memory,
+  eng: PhotoEditorEngine
+): PreviewCurvesStatsPayload {
+  const histPtr = eng.preview_histogram_ptr();
+  const histLen = eng.preview_histogram_len();
+  const histCopy =
+    histPtr !== 0 && histLen > 0
+      ? new Uint32Array(new Uint32Array(memory.buffer, histPtr, histLen))
+      : new Uint32Array(1024);
+
+  const probePtr = eng.preview_probe_rgb_ptr();
+  const probeLen = eng.preview_probe_rgb_len();
+  const probeCopy =
+    probePtr !== 0 && probeLen > 0
+      ? new Uint8Array(new Uint8Array(memory.buffer, probePtr, probeLen))
+      : new Uint8Array(0);
+
+  return {
+    histogramBuffer: histCopy.buffer,
+    probeBuffer: probeCopy.buffer,
+    probeWidth: eng.preview_probe_width(),
+    probeHeight: eng.preview_probe_height(),
+  };
+}
+
 function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
     return bytes.buffer as ArrayBuffer;
@@ -217,6 +259,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           eng.preview_out_height(),
           elapsed
         );
+        const curvesStats = copyCurvesStatsFromWasmMemory(wasm.memory, eng);
 
         postWorkerMessage(
           {
@@ -228,8 +271,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             previewWidth: eng.preview_width(),
             previewHeight: eng.preview_height(),
             initialFrame,
+            curvesStats,
           },
-          [initialFrame.buffer]
+          [
+            initialFrame.buffer,
+            curvesStats.histogramBuffer,
+            curvesStats.probeBuffer,
+          ]
         );
         return;
       }
@@ -257,6 +305,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
 
         for (const layer of msg.layers) {
           const wasmEdit = buildWasmEditParams(layer.params);
+          const wasmCurves = buildWasmCurvesParams(layer.curves);
           const wasmTexture = buildWasmTextureParams(layer.texture);
           const wasmStylize = buildWasmStylizeParams(layer.stylize);
           const wasmCrop = buildWasmCropParams(layer.crop);
@@ -272,6 +321,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
               layer.centerY,
               layer.scale,
               wasmEdit,
+              wasmCurves,
               wasmTexture,
               wasmStylize,
               wasmCrop,
@@ -282,6 +332,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             );
           } finally {
             wasmEdit.free();
+            wasmCurves.free();
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();
@@ -361,6 +412,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         const decoded = decode_layer_state(new Uint8Array(msg.stateBuffer));
         try {
           const wasmEdit = decoded.edit_params();
+          const wasmCurves = decoded.curves_params();
           const wasmTexture = decoded.texture_params();
           const wasmStylize = decoded.stylize_params();
           const wasmCrop = decoded.crop_params();
@@ -390,6 +442,12 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                 whites: wasmEdit.whites,
                 blacks: wasmEdit.blacks,
                 invert: wasmEdit.invert,
+              },
+              curves: {
+                rgb: unflattenCurvePoints(wasmCurves.master_points_flat()),
+                r: unflattenCurvePoints(wasmCurves.red_points_flat()),
+                g: unflattenCurvePoints(wasmCurves.green_points_flat()),
+                b: unflattenCurvePoints(wasmCurves.blue_points_flat()),
               },
               texture: {
                 sharpness: wasmTexture.sharpness,
@@ -483,13 +541,20 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
 
               const needsRender =
                 !wasmEdit.is_neutral() ||
+                !wasmCurves.is_neutral() ||
                 !wasmTexture.is_neutral() ||
                 !wasmStylize.is_neutral() ||
                 !effectiveCrop.is_neutral();
 
               if (needsRender) {
                 const renderStart = performance.now();
-                eng.render_preview(wasmEdit, wasmTexture, wasmStylize, effectiveCrop);
+                eng.render_preview(
+                  wasmEdit,
+                  wasmCurves,
+                  wasmTexture,
+                  wasmStylize,
+                  effectiveCrop
+                );
                 const renderElapsed = performance.now() - renderStart;
                 editedFrame = copyFrameFromWasmMemory(
                   wasm.memory,
@@ -511,6 +576,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
               suppressedCrop?.free();
             }
 
+            const curvesStats = copyCurvesStatsFromWasmMemory(wasm.memory, eng);
+
             postWorkerMessage(
               {
                 type: "LAYER_RESTORED",
@@ -522,12 +589,19 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                 previewHeight: eng.preview_height(),
                 originalFrame,
                 editedFrame,
+                curvesStats,
                 decodedState,
               },
-              [originalFrame.buffer, editedFrame.buffer]
+              [
+                originalFrame.buffer,
+                editedFrame.buffer,
+                curvesStats.histogramBuffer,
+                curvesStats.probeBuffer,
+              ]
             );
           } finally {
             wasmEdit.free();
+            wasmCurves.free();
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();
@@ -545,13 +619,15 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmCurves = buildWasmCurvesParams(msg.curves);
         const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          eng.render_preview(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
+          eng.render_preview(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
         } finally {
           wasmEdit.free();
+          wasmCurves.free();
           wasmTexture.free();
           wasmStylize.free();
           wasmCrop.free();
@@ -566,10 +642,11 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           eng.preview_out_height(),
           elapsed
         );
+        const curvesStats = copyCurvesStatsFromWasmMemory(wasm.memory, eng);
 
         postWorkerMessage(
-          { type: "PREVIEW_FRAME", layerId: msg.layerId, frame },
-          [frame.buffer]
+          { type: "PREVIEW_FRAME", layerId: msg.layerId, frame, curvesStats },
+          [frame.buffer, curvesStats.histogramBuffer, curvesStats.probeBuffer]
         );
         return;
       }
@@ -581,13 +658,15 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         }
         const t0 = performance.now();
         const wasmEdit = buildWasmEditParams(msg.params);
+        const wasmCurves = buildWasmCurvesParams(msg.curves);
         const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
         try {
-          eng.render_full(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
+          eng.render_full(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
         } finally {
           wasmEdit.free();
+          wasmCurves.free();
           wasmTexture.free();
           wasmStylize.free();
           wasmCrop.free();
@@ -633,13 +712,15 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           }
 
           const wasmEdit = buildWasmEditParams(item.params);
+          const wasmCurves = buildWasmCurvesParams(item.curves);
           const wasmTexture = buildWasmTextureParams(item.texture);
           const wasmStylize = buildWasmStylizeParams(item.stylize);
           const wasmCrop = buildWasmCropParams(item.crop);
           try {
-            eng.render_full(wasmEdit, wasmTexture, wasmStylize, wasmCrop);
+            eng.render_full(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
           } finally {
             wasmEdit.free();
+            wasmCurves.free();
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();

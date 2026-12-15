@@ -1,4 +1,5 @@
 import { cloneCropParams, type CropParamsData } from "../types/crop";
+import { cloneCurvesParams, type CurvesParamsData } from "../types/curves";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
@@ -7,6 +8,7 @@ import type {
   EncodeLayerStateInput,
   EncodedLayerStateItem,
   FramePayload,
+  PreviewCurvesStatsPayload,
   RestoredLayerStatePayload,
   WorkerRequest,
   WorkerResponse,
@@ -19,6 +21,7 @@ export interface LoadedEngineInfo {
   previewWidth: number;
   previewHeight: number;
   initialFrame: FramePayload;
+  curvesStats: PreviewCurvesStatsPayload;
 }
 
 export interface UnpackedLayerAssetInfo {
@@ -37,6 +40,7 @@ export interface RestoredEngineLayerInfo {
   previewHeight: number;
   originalFrame: FramePayload;
   editedFrame: FramePayload;
+  curvesStats: PreviewCurvesStatsPayload;
   decodedState: RestoredLayerStatePayload;
 }
 
@@ -47,6 +51,7 @@ interface PendingRpc<T> {
 
 interface PreviewJob {
   params: EditParamsData;
+  curves: CurvesParamsData;
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
@@ -71,11 +76,19 @@ export class EditorClient {
   private pendingUnpacks = new Map<number, PendingRpc<UnpackedLayerAssetInfo>>();
   private pendingRestores = new Map<number, PendingRpc<RestoredEngineLayerInfo>>();
 
-  private onPreviewFrame: (layerId: string, frame: FramePayload) => void;
+  private onPreviewFrame: (
+    layerId: string,
+    frame: FramePayload,
+    curvesStats: PreviewCurvesStatsPayload
+  ) => void;
   private onAsyncError: (message: string) => void;
 
   constructor(callbacks: {
-    onPreviewFrame: (layerId: string, frame: FramePayload) => void;
+    onPreviewFrame: (
+      layerId: string,
+      frame: FramePayload,
+      curvesStats: PreviewCurvesStatsPayload
+    ) => void;
     onError: (message: string) => void;
   }) {
     this.onPreviewFrame = callbacks.onPreviewFrame;
@@ -170,6 +183,7 @@ export class EditorClient {
         layers: layers.map((l) => ({
           ...l,
           params: { ...l.params },
+          curves: cloneCurvesParams(l.curves),
           texture: { ...l.texture },
           stylize: { ...l.stylize },
           crop: cloneCropParams(l.crop),
@@ -274,6 +288,7 @@ export class EditorClient {
   public requestPreview(
     layerId: string,
     params: EditParamsData,
+    curves: CurvesParamsData,
     texture: TextureParamsData,
     stylize: StylizeParamsData,
     crop: CropParamsData
@@ -281,6 +296,7 @@ export class EditorClient {
     if (this.isPreviewBusy) {
       this.pendingPreviewJobs.set(layerId, {
         params: { ...params },
+        curves: cloneCurvesParams(curves),
         texture: { ...texture },
         stylize: { ...stylize },
         crop: cloneCropParams(crop),
@@ -293,6 +309,7 @@ export class EditorClient {
       type: "RENDER_PREVIEW",
       layerId,
       params: { ...params },
+      curves: cloneCurvesParams(curves),
       texture: { ...texture },
       stylize: { ...stylize },
       crop: cloneCropParams(crop),
@@ -301,11 +318,12 @@ export class EditorClient {
   }
 
   /**
-   * Run the geometric + Linear-RGB + Texture + Stylize kernel on a layer's full-resolution buffer for export.
+   * Run the geometric + Linear-RGB + Texture + Curves + Stylize kernel on a layer's full-resolution buffer for export.
    */
   public renderFullResolution(
     layerId: string,
     params: EditParamsData,
+    curves: CurvesParamsData,
     texture: TextureParamsData,
     stylize: StylizeParamsData,
     crop: CropParamsData
@@ -318,6 +336,7 @@ export class EditorClient {
         requestId,
         layerId,
         params: { ...params },
+        curves: cloneCurvesParams(curves),
         texture: { ...texture },
         stylize: { ...stylize },
         crop: cloneCropParams(crop),
@@ -348,6 +367,7 @@ export class EditorClient {
         layers: layers.map((l) => ({
           layerId: l.layerId,
           params: { ...l.params },
+          curves: cloneCurvesParams(l.curves),
           texture: { ...l.texture },
           stylize: { ...l.stylize },
           crop: cloneCropParams(l.crop),
@@ -390,6 +410,7 @@ export class EditorClient {
             previewWidth: msg.previewWidth,
             previewHeight: msg.previewHeight,
             initialFrame: msg.initialFrame,
+            curvesStats: msg.curvesStats,
           });
         }
         return;
@@ -397,7 +418,7 @@ export class EditorClient {
 
       case "PREVIEW_FRAME": {
         this.isPreviewBusy = false;
-        this.onPreviewFrame(msg.layerId, msg.frame);
+        this.onPreviewFrame(msg.layerId, msg.frame, msg.curvesStats);
 
         const nextEntry = this.pendingPreviewJobs.entries().next();
         if (!nextEntry.done) {
@@ -406,6 +427,7 @@ export class EditorClient {
           this.requestPreview(
             nextLayerId,
             nextJob.params,
+            nextJob.curves,
             nextJob.texture,
             nextJob.stylize,
             nextJob.crop
@@ -469,6 +491,7 @@ export class EditorClient {
             previewHeight: msg.previewHeight,
             originalFrame: msg.originalFrame,
             editedFrame: msg.editedFrame,
+            curvesStats: msg.curvesStats,
             decodedState: msg.decodedState,
           });
         }

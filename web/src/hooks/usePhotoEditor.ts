@@ -27,6 +27,21 @@ import {
   type CropTransformKey,
 } from "../types/crop";
 import {
+  CURVE_PRESETS,
+  NEUTRAL_CHANNEL_POINTS,
+  NEUTRAL_CURVES_PARAMS,
+  cloneCurvePoints,
+  cloneCurvesParams,
+  isNeutralCurvesParams,
+  sanitizeCurvePoints,
+  unpackPackedHistogram,
+  type CurveChannel,
+  type CurvePoint,
+  type CurvePresetId,
+  type PreCurveProbeData,
+  type SampledPreCurveTone,
+} from "../types/curves";
+import {
   NEUTRAL_TEXTURE_PARAMS,
   isNeutralTextureParams,
   type TextureParamsData,
@@ -43,6 +58,7 @@ import {
   type EditParamsData,
   type ExportOptions,
   type InspectorTab,
+  type PreviewCurvesStatsPayload,
 } from "../types/editor";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
@@ -134,11 +150,37 @@ function defaultPlacementForLayer(
   );
 }
 
+function decodeCurvesStats(stats: PreviewCurvesStatsPayload): {
+  curvesHistogram: LayerState["curvesHistogram"];
+  preCurveProbe: PreCurveProbeData | null;
+} {
+  const curvesHistogram = unpackPackedHistogram(
+    new Uint32Array(stats.histogramBuffer)
+  );
+  const preCurveProbe: PreCurveProbeData | null =
+    stats.probeWidth > 0 &&
+    stats.probeHeight > 0 &&
+    stats.probeBuffer.byteLength >= stats.probeWidth * stats.probeHeight * 3
+      ? {
+          rgb: new Uint8Array(stats.probeBuffer),
+          width: stats.probeWidth,
+          height: stats.probeHeight,
+        }
+      : null;
+  return { curvesHistogram, preCurveProbe };
+}
+
 export function usePhotoEditor() {
   const clientRef = useRef<EditorClient | null>(null);
   const nextLayerCounterRef = useRef(1);
 
   const [activeTab, setActiveTabState] = useState<InspectorTab>("adjustments");
+  const [activeCurveChannel, setActiveCurveChannel] =
+    useState<CurveChannel>("rgb");
+  const [isCurvesEyedropperActive, setIsCurvesEyedropperActiveState] =
+    useState(false);
+  const [eyedropperHoverTone, setEyedropperHoverTone] =
+    useState<SampledPreCurveTone | null>(null);
   const [cropTool, setCropToolState] = useState<CropToolMode>("box");
   const [previewCroppedInCropTab, setPreviewCroppedState] = useState(false);
 
@@ -211,6 +253,7 @@ export function usePhotoEditor() {
       clientRef.current?.requestPreview(
         layer.id,
         layer.params,
+        layer.curvesParams,
         layer.textureParams,
         layer.stylizeParams,
         effectiveCrop
@@ -245,6 +288,7 @@ export function usePhotoEditor() {
           centerY: l.placement.centerY,
           scale: l.placement.scale,
           params: l.params,
+          curves: l.curvesParams,
           texture: l.textureParams,
           stylize: l.stylizeParams,
           crop: l.cropParams,
@@ -301,9 +345,10 @@ export function usePhotoEditor() {
     const isCancelled = () => disposed || restoreEpoch !== sessionEpochRef.current;
 
     const client = new EditorClient({
-      onPreviewFrame: (layerId, frame) => {
+      onPreviewFrame: (layerId, frame, curvesStats) => {
         const pixels = new Uint8ClampedArray(frame.buffer);
         const imageData = new ImageData(pixels, frame.width, frame.height);
+        const decodedStats = decodeCurvesStats(curvesStats);
         setLayers((prev) => {
           const idx = prev.findIndex((l) => l.id === layerId);
           if (idx === -1) return prev;
@@ -315,6 +360,7 @@ export function usePhotoEditor() {
               width: frame.width,
               height: frame.height,
             },
+            ...decodedStats,
           };
           layersRef.current = next;
           return next;
@@ -406,6 +452,7 @@ export function usePhotoEditor() {
           );
 
           const ds = restored.decodedState;
+          const decodedStats = decodeCurvesStats(restored.curvesStats);
           const layerMeta = {
             ...entry.metadata,
             fileName,
@@ -440,6 +487,7 @@ export function usePhotoEditor() {
               scale: ds.scale,
             },
             params: ds.params,
+            curvesParams: ds.curves,
             textureParams: ds.texture,
             stylizeParams: ds.stylize,
             cropParams: ds.crop,
@@ -456,6 +504,7 @@ export function usePhotoEditor() {
               width: restored.editedFrame.width,
               height: restored.editedFrame.height,
             },
+            ...decodedStats,
           });
         }
 
@@ -636,6 +685,7 @@ export function usePhotoEditor() {
       if (uploadEpoch !== sessionEpochRef.current) return;
 
       const neutralCrop = cloneCropParams(NEUTRAL_CROP_PARAMS);
+      const decodedStats = decodeCurvesStats(info.curvesStats);
       const bgLayer: LayerState = {
         id: layerId,
         name: file.name,
@@ -646,6 +696,7 @@ export function usePhotoEditor() {
         metadata,
         placement: { ...DEFAULT_BACKGROUND_PLACEMENT },
         params: { ...NEUTRAL_EDIT_PARAMS },
+        curvesParams: cloneCurvesParams(NEUTRAL_CURVES_PARAMS),
         textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
         stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
         cropParams: neutralCrop,
@@ -662,6 +713,7 @@ export function usePhotoEditor() {
           width: info.previewWidth,
           height: info.previewHeight,
         },
+        ...decodedStats,
       };
 
       const nextDoc: DocumentInfo = {
@@ -765,6 +817,7 @@ export function usePhotoEditor() {
         );
 
         const neutralCrop = cloneCropParams(NEUTRAL_CROP_PARAMS);
+        const decodedStats = decodeCurvesStats(info.curvesStats);
         const overlayLayer: LayerState = {
           id: layerId,
           name: file.name,
@@ -775,6 +828,7 @@ export function usePhotoEditor() {
           metadata,
           placement,
           params: { ...NEUTRAL_EDIT_PARAMS },
+          curvesParams: cloneCurvesParams(NEUTRAL_CURVES_PARAMS),
           textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
           stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
           cropParams: neutralCrop,
@@ -791,6 +845,7 @@ export function usePhotoEditor() {
             width: info.previewWidth,
             height: info.previewHeight,
           },
+          ...decodedStats,
         };
 
         // If the previously selected layer was in uncropped Crop framing mode and has a crop box,
@@ -843,6 +898,7 @@ export function usePhotoEditor() {
       selectedLayerIdRef.current = layerId;
       setSelectedLayerId(layerId);
       setPreviewBlendMode(null);
+      setEyedropperHoverTone(null);
 
       if (tabRef.current === "crop" && !previewCroppedRef.current) {
         if (prevSelected && hasActiveCropBox(prevSelected.cropParams)) {
@@ -1043,10 +1099,21 @@ export function usePhotoEditor() {
     [dispatchLayerPreview, getSelectedLayerSync]
   );
 
+  const setIsCurvesEyedropperActive = useCallback((active: boolean) => {
+    setIsCurvesEyedropperActiveState(active);
+    if (!active) {
+      setEyedropperHoverTone(null);
+    }
+  }, []);
+
   const setActiveTab = useCallback(
     (nextTab: InspectorTab) => {
       setActiveTabState(nextTab);
       tabRef.current = nextTab;
+      if (nextTab !== "curves") {
+        setIsCurvesEyedropperActiveState(false);
+        setEyedropperHoverTone(null);
+      }
       const selected = getSelectedLayerSync();
       if (selected) {
         dispatchLayerPreview(
@@ -1129,6 +1196,57 @@ export function usePhotoEditor() {
       ...layer,
       params: { ...NEUTRAL_EDIT_PARAMS },
       textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
+    }));
+  }, [updateSelectedLayer]);
+
+  // sRGB Tone & Channel Curves (Master RGB, Red, Green, Blue)
+  const updateCurveChannelPoints = useCallback(
+    (channel: CurveChannel, points: readonly CurvePoint[]) => {
+      const clean = sanitizeCurvePoints(points);
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        curvesParams: {
+          ...layer.curvesParams,
+          [channel]: clean,
+        },
+      }));
+    },
+    [updateSelectedLayer]
+  );
+
+  const resetCurveChannel = useCallback(
+    (channel: CurveChannel) => {
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        curvesParams: {
+          ...layer.curvesParams,
+          [channel]: cloneCurvePoints(NEUTRAL_CHANNEL_POINTS),
+        },
+      }));
+    },
+    [updateSelectedLayer]
+  );
+
+  const applyCurvePreset = useCallback(
+    (presetId: CurvePresetId) => {
+      const preset = CURVE_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      setActiveCurveChannel("rgb");
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        curvesParams: {
+          ...layer.curvesParams,
+          rgb: cloneCurvePoints(preset.points),
+        },
+      }));
+    },
+    [updateSelectedLayer]
+  );
+
+  const resetCurvesParams = useCallback(() => {
+    updateSelectedLayer((layer) => ({
+      ...layer,
+      curvesParams: cloneCurvesParams(NEUTRAL_CURVES_PARAMS),
     }));
   }, [updateSelectedLayer]);
 
@@ -1333,6 +1451,7 @@ export function usePhotoEditor() {
       opacity: 1,
       blendMode: DEFAULT_BLEND_MODE,
       params: { ...NEUTRAL_EDIT_PARAMS },
+      curvesParams: cloneCurvesParams(NEUTRAL_CURVES_PARAMS),
       textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
       stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
       cropParams: cloneCropParams(NEUTRAL_CROP_PARAMS),
@@ -1381,6 +1500,7 @@ export function usePhotoEditor() {
           const fullFrame = await client.renderFullResolution(
             base.id,
             base.params,
+            base.curvesParams,
             base.textureParams,
             base.stylizeParams,
             base.cropParams
@@ -1401,6 +1521,7 @@ export function usePhotoEditor() {
           (layer) => ({
             layerId: layer.id,
             params: layer.params,
+            curves: layer.curvesParams,
             texture: layer.textureParams,
             stylize: layer.stylizeParams,
             crop: layer.cropParams,
@@ -1437,6 +1558,9 @@ export function usePhotoEditor() {
   );
 
   const params = selectedLayer?.params ?? NEUTRAL_EDIT_PARAMS;
+  const curvesParams = selectedLayer?.curvesParams ?? NEUTRAL_CURVES_PARAMS;
+  const curvesHistogram = selectedLayer?.curvesHistogram ?? null;
+  const preCurveProbe = selectedLayer?.preCurveProbe ?? null;
   const textureParams = selectedLayer?.textureParams ?? NEUTRAL_TEXTURE_PARAMS;
   const stylizeParams = selectedLayer?.stylizeParams ?? NEUTRAL_STYLIZE_PARAMS;
   const cropParams = selectedLayer?.cropParams ?? NEUTRAL_CROP_PARAMS;
@@ -1446,6 +1570,7 @@ export function usePhotoEditor() {
 
   const hasToneOrColorEdits =
     !isNeutralParams(params) || !isNeutralTextureParams(textureParams);
+  const hasCurvesEdits = !isNeutralCurvesParams(curvesParams);
   const hasStylizeEdits = !isNeutralStylizeParams(stylizeParams);
   const hasCropOrTransformEdits = !isNeutralCropParams(cropParams);
   const hasAnyEdits = layers.some(hasLayerEdits);
@@ -1520,6 +1645,8 @@ export function usePhotoEditor() {
     setSelectedLayerId(null);
     setPreviewBlendMode(null);
     setActiveTabState("adjustments");
+    setIsCurvesEyedropperActiveState(false);
+    setEyedropperHoverTone(null);
     setCropToolState("box");
     setPreviewCroppedState(false);
     setLastRenderMs(null);
@@ -1540,6 +1667,15 @@ export function usePhotoEditor() {
     previewBlendMode,
     isSingleLayerCroppedMode,
     params,
+    curvesParams,
+    curvesHistogram,
+    preCurveProbe,
+    activeCurveChannel,
+    setActiveCurveChannel,
+    isCurvesEyedropperActive,
+    setIsCurvesEyedropperActive,
+    eyedropperHoverTone,
+    setEyedropperHoverTone,
     textureParams,
     stylizeParams,
     cropParams,
@@ -1550,6 +1686,7 @@ export function usePhotoEditor() {
     previewCroppedInCropTab,
     setPreviewCroppedInCropTab,
     hasToneOrColorEdits,
+    hasCurvesEdits,
     hasStylizeEdits,
     hasCropOrTransformEdits,
     hasEdits: hasAnyEdits,
@@ -1587,6 +1724,10 @@ export function usePhotoEditor() {
     updateTextureParam,
     resetTextureParam,
     resetToneAndColorParams,
+    updateCurveChannelPoints,
+    resetCurveChannel,
+    applyCurvePreset,
+    resetCurvesParams,
     updateStylizeParam,
     resetStylizeParam,
     resetStylizeParams,

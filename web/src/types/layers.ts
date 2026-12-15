@@ -5,6 +5,12 @@ import {
   type CropParamsData,
   type CropPresetId,
 } from "./crop";
+import {
+  isNeutralCurvesParams,
+  type CurvesHistogramData,
+  type CurvesParamsData,
+  type PreCurveProbeData,
+} from "./curves";
 import { isNeutralParams, type EditParamsData, type ImageMetadata } from "./editor";
 import { isNeutralStylizeParams, type StylizeParamsData } from "./stylize";
 import { isNeutralTextureParams, type TextureParamsData } from "./texture";
@@ -54,6 +60,7 @@ export interface LayerState {
   metadata: ImageMetadata;
   placement: LayerPlacement;
   params: EditParamsData;
+  curvesParams: CurvesParamsData;
   textureParams: TextureParamsData;
   stylizeParams: StylizeParamsData;
   cropParams: CropParamsData;
@@ -62,6 +69,8 @@ export interface LayerState {
   customAspectLabel: string;
   originalPreview: RenderedPreviewImage;
   editedPreview: RenderedPreviewImage;
+  curvesHistogram: CurvesHistogramData | null;
+  preCurveProbe: PreCurveProbeData | null;
 }
 
 export const DEFAULT_BACKGROUND_PLACEMENT: Readonly<LayerPlacement> = Object.freeze({
@@ -164,6 +173,7 @@ export function hasLayerEdits(
   layer: Pick<
     LayerState,
     | "params"
+    | "curvesParams"
     | "textureParams"
     | "stylizeParams"
     | "cropParams"
@@ -175,6 +185,7 @@ export function hasLayerEdits(
     Math.abs(layer.opacity - 1) > 1e-4 ||
     (layer.blendMode ?? DEFAULT_BLEND_MODE) !== DEFAULT_BLEND_MODE ||
     !isNeutralParams(layer.params) ||
+    !isNeutralCurvesParams(layer.curvesParams) ||
     !isNeutralTextureParams(layer.textureParams) ||
     !isNeutralStylizeParams(layer.stylizeParams) ||
     !isNeutralCropParams(layer.cropParams)

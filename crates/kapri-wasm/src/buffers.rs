@@ -1,6 +1,7 @@
 use crate::effects::{
     color::apply_invert_u8,
     crop::{apply_geometric_transform, apply_polygon_mask, CropParams, PolygonMaskScratch},
+    curves::{apply_curves_srgb, CurvesParams, CurvesPreviewStats},
     stylize::{apply_stylize_pipeline, StylizeParams, StylizeScratch},
     texture::{apply_texture_pipeline, TextureParams, TextureScratch},
     tone::{apply_basic_adjustments, EditParams},
@@ -29,11 +30,12 @@ pub struct ResolutionBuffers {
     polygon_scratch: PolygonMaskScratch,
     texture_scratch: TextureScratch,
     stylize_scratch: StylizeScratch,
+    curves_stats: Option<CurvesPreviewStats>,
 }
 
 impl ResolutionBuffers {
     /// Construct pre-allocated linear-light and sRGB scratch buffers from an `RGBA8` image.
-    pub fn from_rgba8(rgba: &Image<u8, 4>) -> Result<Self, ImageError> {
+    pub fn from_rgba8(rgba: &Image<u8, 4>, track_preview_stats: bool) -> Result<Self, ImageError> {
         let size = rgba.size();
         let rgba_slice = rgba.as_slice();
         let inv_255 = 1.0_f32 / 255.0;
@@ -65,6 +67,14 @@ impl ResolutionBuffers {
         let mut linear_src = Image::<f32, 3>::from_size_val(size, 0.0)?;
         linear_rgb_from_rgb(&srgb_f32, &mut linear_src)?;
 
+        let curves_stats = if track_preview_stats {
+            let mut stats = CurvesPreviewStats::new();
+            stats.update_from_pre_curve_srgb(&srgb_f32)?;
+            Some(stats)
+        } else {
+            None
+        };
+
         let linear_work = Image::<f32, 3>::from_size_val(size, 0.0)?;
         let srgb_work = Image::<f32, 3>::from_size_val(size, 0.0)?;
         let mut rgba_out = Image::<u8, 4>::from_size_val(size, 255)?;
@@ -83,6 +93,7 @@ impl ResolutionBuffers {
             polygon_scratch: PolygonMaskScratch::new(),
             texture_scratch: TextureScratch::new(),
             stylize_scratch: StylizeScratch::new(),
+            curves_stats,
         })
     }
 
@@ -123,10 +134,11 @@ impl ResolutionBuffers {
         Ok(())
     }
 
-    /// Execute Geometric (Crop / Free-Crop Polygon / Rotate / Translate) + Linear-RGB Tone/Color + Texture + Stylize/sRGB/Invert pass.
+    /// Execute Geometric (Crop / Free-Crop Polygon / Rotate / Translate) + Linear-RGB Tone/Color + Texture + Curves + Stylize/sRGB/Invert pass.
     pub fn render_pipeline(
         &mut self,
         edit_params: EditParams,
+        curves_params: &CurvesParams,
         texture_params: TextureParams,
         stylize_params: StylizeParams,
         crop_params: &CropParams,
@@ -191,6 +203,7 @@ impl ResolutionBuffers {
         );
 
         self.finalize_to_rgba8(
+            curves_params,
             stylize_params,
             res_scale,
             edit_params.invert,
@@ -198,15 +211,22 @@ impl ResolutionBuffers {
         )
     }
 
-    /// Encode `linear_work` back to gamma-corrected `RGBA8` inside `rgba_out` (with optional Stylize & Invert).
+    /// Encode `linear_work` back to gamma-corrected `RGBA8` inside `rgba_out` (with Curves, optional Stylize & Invert).
     fn finalize_to_rgba8(
         &mut self,
+        curves_params: &CurvesParams,
         stylize_params: StylizeParams,
         res_scale: f32,
         invert: bool,
         used_transformed_alpha: bool,
     ) -> Result<(), ImageError> {
         rgb_from_linear_rgb(&self.linear_work, &mut self.srgb_work)?;
+
+        if let Some(ref mut stats) = self.curves_stats {
+            stats.update_from_pre_curve_srgb(&self.srgb_work)?;
+        }
+
+        apply_curves_srgb(&mut self.srgb_work, curves_params);
 
         apply_stylize_pipeline(
             &mut self.srgb_work,
@@ -257,5 +277,9 @@ impl ResolutionBuffers {
 
     pub fn out_height(&self) -> usize {
         self.rgba_out.height()
+    }
+
+    pub fn curves_stats(&self) -> Option<&CurvesPreviewStats> {
+        self.curves_stats.as_ref()
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! Each effect domain lives in its own dedicated submodule:
 //! - [`tone`]: Linear-RGB Exposure, Brightness, Highlights, Shadows, Whites, and Blacks.
+//! - [`curves`]: Perceptual sRGB Master & per-channel (`R`, `G`, `B`) monotone cubic spline curves, LUTs & `kornia-imgproc` histograms.
 //! - [`color`]: Skin-aware Vibrance, uniform Saturation, and 8-bit sRGB Invert.
 //! - [`crop`]: Free & preset Cropping, central Rotation, and X/Y/Z Translation & Zoom.
 //! - [`clarity`], [`sharpen`], [`vignette`], [`texture`]: Local midtone Clarity, Unsharp Mask, and Vignette.
@@ -12,6 +13,7 @@ pub mod blend;
 pub mod clarity;
 pub mod color;
 pub mod crop;
+pub mod curves;
 pub mod dither;
 pub mod halftone;
 pub mod palette;

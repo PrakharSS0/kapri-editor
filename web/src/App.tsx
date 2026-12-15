@@ -19,6 +19,14 @@ export function App() {
     previewBlendMode,
     isSingleLayerCroppedMode,
     params,
+    curvesParams,
+    curvesHistogram,
+    activeCurveChannel,
+    setActiveCurveChannel,
+    isCurvesEyedropperActive,
+    setIsCurvesEyedropperActive,
+    eyedropperHoverTone,
+    setEyedropperHoverTone,
     textureParams,
     stylizeParams,
     cropParams,
@@ -29,6 +37,7 @@ export function App() {
     previewCroppedInCropTab,
     setPreviewCroppedInCropTab,
     hasToneOrColorEdits,
+    hasCurvesEdits,
     hasStylizeEdits,
     hasCropOrTransformEdits,
     hasEdits,
@@ -66,6 +75,10 @@ export function App() {
     updateTextureParam,
     resetTextureParam,
     resetToneAndColorParams,
+    updateCurveChannelPoints,
+    resetCurveChannel,
+    applyCurvePreset,
+    resetCurvesParams,
     updateStylizeParam,
     resetStylizeParam,
     resetStylizeParams,
@@ -117,6 +130,19 @@ export function App() {
       window.removeEventListener("blur", handleWindowBlur);
     };
   }, [documentInfo, hasEdits, setIsComparingOriginal]);
+
+  // Keyboard shortcut: Escape exits Curves Eyedropper sampler mode
+  useEffect(() => {
+    if (!isCurvesEyedropperActive) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsCurvesEyedropperActive(false);
+      }
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [isCurvesEyedropperActive, setIsCurvesEyedropperActive]);
 
   // Keyboard shortcut: Backspace deletes the selected OVERLAY layer (never the base image)
   useEffect(() => {
@@ -230,6 +256,12 @@ export function App() {
             cropTool={cropTool}
             lockedPixelRatio={activePresetRatio}
             showCropOverlay={showInteractiveCropOverlay}
+            isCurvesEyedropperActive={
+              activeTab === "curves" && isCurvesEyedropperActive
+            }
+            activeCurveChannel={activeCurveChannel}
+            activeCurveChannelPoints={curvesParams[activeCurveChannel]}
+            eyedropperHoverTone={eyedropperHoverTone}
             isComparingOriginal={isComparingOriginal}
             isLoadingImage={isLoadingImage}
             isAddingLayer={isAddingLayer}
@@ -237,6 +269,8 @@ export function App() {
             onUpdateLayerPlacement={updateLayerPlacement}
             onChangeCropBox={updateCropBox}
             onChangeFreeCrop={updateFreeCrop}
+            onEyedropperHoverTone={setEyedropperHoverTone}
+            onChangeCurveChannelPoints={updateCurveChannelPoints}
             onDropOverlayFile={addOverlayImage}
           />
           <InspectorSidebar
@@ -246,6 +280,11 @@ export function App() {
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             params={params}
+            curvesParams={curvesParams}
+            curvesHistogram={curvesHistogram}
+            activeCurveChannel={activeCurveChannel}
+            isCurvesEyedropperActive={isCurvesEyedropperActive}
+            eyedropperHoverTone={eyedropperHoverTone}
             textureParams={textureParams}
             stylizeParams={stylizeParams}
             cropParams={cropParams}
@@ -255,6 +294,7 @@ export function App() {
             croppedDimensions={selectedLayerCroppedDimensions}
             previewCroppedInCropTab={previewCroppedInCropTab}
             hasToneOrColorEdits={hasToneOrColorEdits}
+            hasCurvesEdits={hasCurvesEdits}
             hasStylizeEdits={hasStylizeEdits}
             hasCropOrTransformEdits={hasCropOrTransformEdits}
             disabled={isLoadingImage || isExporting}
@@ -263,6 +303,12 @@ export function App() {
             onChangeTextureParam={updateTextureParam}
             onResetTextureParam={resetTextureParam}
             onResetToneAndColor={resetToneAndColorParams}
+            onSelectCurveChannel={setActiveCurveChannel}
+            onToggleCurvesEyedropper={setIsCurvesEyedropperActive}
+            onChangeCurveChannelPoints={updateCurveChannelPoints}
+            onResetCurveChannel={resetCurveChannel}
+            onApplyCurvePreset={applyCurvePreset}
+            onResetCurves={resetCurvesParams}
             onChangeStylizeParam={updateStylizeParam}
             onResetStylizeParam={resetStylizeParam}
             onResetStylize={resetStylizeParams}

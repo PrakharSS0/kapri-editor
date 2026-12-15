@@ -27,6 +27,16 @@ import {
   type CropParamsData,
   type CropToolMode,
 } from "../types/crop";
+import {
+  cloneCurvePoints,
+  evaluateCurveAt,
+  getToneForChannel,
+  samplePreCurveProbe,
+  upsertCurvePointAtX,
+  type CurveChannel,
+  type CurvePoint,
+  type SampledPreCurveTone,
+} from "../types/curves";
 import { isNeutralStylizeParams } from "../types/stylize";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
@@ -65,6 +75,17 @@ interface LayerDragSession {
   margins: BackgroundMarginGuides | null;
 }
 
+interface EyedropperDragSession {
+  pointerId: number;
+  startClientY: number;
+  lockedTone: SampledPreCurveTone;
+  basePoints: CurvePoint[];
+  pointIndex: number;
+  startY: number;
+}
+
+const EYEDROPPER_DRAG_RANGE_PX = 180;
+
 interface CanvasViewportProps {
   documentInfo: DocumentInfo;
   layers: LayerState[];
@@ -74,6 +95,10 @@ interface CanvasViewportProps {
   cropTool: CropToolMode;
   lockedPixelRatio: number | null;
   showCropOverlay: boolean;
+  isCurvesEyedropperActive: boolean;
+  activeCurveChannel: CurveChannel;
+  activeCurveChannelPoints: readonly CurvePoint[];
+  eyedropperHoverTone: SampledPreCurveTone | null;
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
   isAddingLayer: boolean;
@@ -93,6 +118,11 @@ interface CanvasViewportProps {
       >
     >
   ) => void;
+  onEyedropperHoverTone: (tone: SampledPreCurveTone | null) => void;
+  onChangeCurveChannelPoints: (
+    channel: CurveChannel,
+    points: readonly CurvePoint[]
+  ) => void;
   onDropOverlayFile: (file: File) => void;
 }
 
@@ -109,6 +139,10 @@ export function CanvasViewport({
   cropTool,
   lockedPixelRatio,
   showCropOverlay,
+  isCurvesEyedropperActive,
+  activeCurveChannel,
+  activeCurveChannelPoints,
+  eyedropperHoverTone,
   isComparingOriginal,
   isLoadingImage,
   isAddingLayer,
@@ -116,10 +150,14 @@ export function CanvasViewport({
   onUpdateLayerPlacement,
   onChangeCropBox,
   onChangeFreeCrop,
+  onEyedropperHoverTone,
+  onChangeCurveChannelPoints,
   onDropOverlayFile,
 }: CanvasViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageOverlayRef = useRef<HTMLDivElement | null>(null);
+  const eyedropperOverlayRef = useRef<HTMLDivElement | null>(null);
+  const eyedropperDragRef = useRef<EyedropperDragSession | null>(null);
   const layerCanvasCacheRef = useRef<
     Map<string, { imageData: ImageData; canvas: HTMLCanvasElement }>
   >(new Map());
@@ -593,6 +631,106 @@ export function CanvasViewport({
       )
       : null;
 
+  const selectedLayerVisibleRect: NormalizedRect | null =
+    selectedLayer && selectedLayer.visible
+      ? singleCroppedOutput
+        ? { left: 0, top: 0, width: 1, height: 1 }
+        : computeLayerVisibleRect(
+          selectedLayer,
+          documentInfo.fullWidth,
+          documentInfo.fullHeight,
+          false
+        )
+      : null;
+
+  const sampleSelectedLayerToneAtPointer = (
+    clientX: number,
+    clientY: number
+  ): SampledPreCurveTone | null => {
+    const el = eyedropperOverlayRef.current;
+    if (!el || !selectedLayer) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const u = (clientX - rect.left) / rect.width;
+    const v = (clientY - rect.top) / rect.height;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+
+    // Ignore transparent cutout holes (e.g. freeform polygon masks or rotated corners)
+    const preview = selectedLayer.editedPreview;
+    if (preview.width > 0 && preview.height > 0) {
+      const px = Math.min(preview.width - 1, Math.floor(u * preview.width));
+      const py = Math.min(preview.height - 1, Math.floor(v * preview.height));
+      const alpha = preview.imageData.data[(py * preview.width + px) * 4 + 3];
+      if (alpha < 8) return null;
+    }
+
+    return samplePreCurveProbe(selectedLayer.preCurveProbe, u, v);
+  };
+
+  const handleEyedropperPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (e.button !== 0) return;
+    const tone = sampleSelectedLayerToneAtPointer(e.clientX, e.clientY);
+    if (!tone) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const toneX = getToneForChannel(tone, activeCurveChannel);
+    const startY = evaluateCurveAt(activeCurveChannelPoints, toneX);
+    const { points, index } = upsertCurvePointAtX(
+      activeCurveChannelPoints,
+      toneX,
+      startY
+    );
+
+    eyedropperDragRef.current = {
+      pointerId: e.pointerId,
+      startClientY: e.clientY,
+      lockedTone: tone,
+      basePoints: points,
+      pointIndex: index,
+      startY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onEyedropperHoverTone(tone);
+    onChangeCurveChannelPoints(activeCurveChannel, points);
+  };
+
+  const handleEyedropperPointerMove = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    const session = eyedropperDragRef.current;
+    if (session && session.pointerId === e.pointerId) {
+      const deltaY =
+        (session.startClientY - e.clientY) / EYEDROPPER_DRAG_RANGE_PX;
+      const nextY = clamp(session.startY + deltaY, 0, 1);
+      const nextPoints = cloneCurvePoints(session.basePoints);
+      nextPoints[session.pointIndex] = {
+        x: session.basePoints[session.pointIndex].x,
+        y: nextY,
+      };
+      onEyedropperHoverTone(session.lockedTone);
+      onChangeCurveChannelPoints(activeCurveChannel, nextPoints);
+      return;
+    }
+
+    const tone = sampleSelectedLayerToneAtPointer(e.clientX, e.clientY);
+    onEyedropperHoverTone(tone);
+  };
+
+  const endEyedropperDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const session = eyedropperDragRef.current;
+    if (session && session.pointerId === e.pointerId) {
+      eyedropperDragRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
   // Prefer the selected layer if it uses Dithering / Halftone / Pixel Scale; otherwise fall back to topmost active stylized layer
   const activeStylizedLayer =
     selectedLayer &&
@@ -692,7 +830,7 @@ export function CanvasViewport({
           />
 
           {/* Interactive Layer Bounding Boxes (Select + Click & Drag Translation + Corner Resize) */}
-          {!showCropOverlay && !isComparingOriginal && (
+          {!showCropOverlay && !isComparingOriginal && !isCurvesEyedropperActive && (
             <div
               ref={stageOverlayRef}
               onPointerMove={handleLayerPointerMove}
@@ -870,6 +1008,32 @@ export function CanvasViewport({
             </div>
           )}
 
+          {/* Curves Targeted Tone Eyedropper Surface (scoped to selected visible layer) */}
+          {isCurvesEyedropperActive &&
+            !showCropOverlay &&
+            !isComparingOriginal &&
+            selectedLayerVisibleRect && (
+              <div
+                ref={eyedropperOverlayRef}
+                onPointerDown={handleEyedropperPointerDown}
+                onPointerMove={handleEyedropperPointerMove}
+                onPointerUp={endEyedropperDrag}
+                onPointerCancel={endEyedropperDrag}
+                onPointerLeave={() => {
+                  if (!eyedropperDragRef.current) {
+                    onEyedropperHoverTone(null);
+                  }
+                }}
+                style={{
+                  left: `${selectedLayerVisibleRect.left * 100}%`,
+                  top: `${selectedLayerVisibleRect.top * 100}%`,
+                  width: `${selectedLayerVisibleRect.width * 100}%`,
+                  height: `${selectedLayerVisibleRect.height * 100}%`,
+                }}
+                className="absolute z-20 cursor-crosshair select-none touch-none ring-1 ring-accent-400/55"
+              />
+            )}
+
           {/* Before / After Compare Pill */}
           {isComparingOriginal && (
             <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-ink-950/85 backdrop-blur-sm border border-accent-500/40 text-[11px] font-semibold uppercase tracking-wider text-accent-300 shadow-lg">
@@ -878,6 +1042,26 @@ export function CanvasViewport({
           )}
         </div>
       </div>
+
+      {/* Sampled Eyedropper Swatch Readout (bottom-left corner, only while sampling with Curves Eyedropper) */}
+      {isCurvesEyedropperActive && eyedropperHoverTone && !isMoveDragging && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink-950/90 backdrop-blur-md border border-accent-500/40 text-[11px] font-mono text-ink-200 shadow-lg shadow-black/50"
+        >
+          <span
+            className="w-3.5 h-3.5 rounded-sm border border-white/25 shrink-0"
+            style={{
+              backgroundColor: `rgb(${eyedropperHoverTone.r8}, ${eyedropperHoverTone.g8}, ${eyedropperHoverTone.b8})`,
+            }}
+          />
+          <span className="tabular-nums">
+            RGB {eyedropperHoverTone.r8} · {eyedropperHoverTone.g8} ·{" "}
+            {eyedropperHoverTone.b8}
+          </span>
+        </div>
+      )}
 
       {/* Contextual Shift hint (bottom-left corner, only while moving a layer) */}
       <div

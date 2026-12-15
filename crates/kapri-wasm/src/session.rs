@@ -1,15 +1,16 @@
 //! Binary WebAssembly persistence codecs for local browser session storage.
 //!
 //! Provides two deterministic, CRC32-verified little-endian binary formats executed inside WASM:
-//! - `"KPRI"` (`VERSION = 2`, backwards-compatible decoder for `VERSION = 1`): Compact per-layer
-//!   non-destructive edit state (`146 + 8*N` bytes) packing placement, opacity, blend mode, visibility,
-//!   `EditParams`, `TextureParams`, `StylizeParams`, `CropParams`, and freeform polygon vertices.
+//! - `"KPRI"` (`VERSION = 3`, backwards-compatible decoder for `VERSION = 1` & `2`): Compact per-layer
+//!   non-destructive edit state packing placement, opacity, blend mode, visibility, `EditParams`,
+//!   `CurvesParams`, `TextureParams`, `StylizeParams`, `CropParams`, and freeform polygon vertices.
 //! - `"KPIM"` (`VERSION = 1`): Integrity-checked binary image asset container packing a layer's
 //!   encoded source image bytes alongside its filename, MIME type, and dimensions.
 
 use crate::effects::{
     blend::{sanitize_blend_mode, BLEND_NORMAL},
     crop::CropParams,
+    curves::{is_channel_points_neutral, CurvesParams, MAX_CURVE_POINTS},
     stylize::StylizeParams,
     texture::TextureParams,
     tone::EditParams,
@@ -19,13 +20,16 @@ use wasm_bindgen::prelude::*;
 const STATE_MAGIC: [u8; 4] = *b"KPRI";
 const ASSET_MAGIC: [u8; 4] = *b"KPIM";
 const LEGACY_STATE_VERSION_V1: u8 = 1;
-const STATE_CODEC_VERSION: u8 = 2;
+const LEGACY_STATE_VERSION_V2: u8 = 2;
+const STATE_CODEC_VERSION: u8 = 3;
 const ASSET_CODEC_VERSION: u8 = 1;
 
 /// Fixed byte size of a legacy `"KPRI"` v1 record with `0` polygon vertices (including 4-byte CRC32).
 const STATE_BASE_LEN_V1: usize = 145;
-/// Fixed byte size of a `"KPRI"` v2 record with `0` polygon vertices (including `blend_mode` + 4-byte CRC32).
+/// Fixed byte size of a legacy `"KPRI"` v2 record with `0` polygon vertices (including `blend_mode` + 4-byte CRC32).
 const STATE_BASE_LEN_V2: usize = 146;
+/// Fixed byte size of a `"KPRI"` v3 record with `0` polygon vertices and neutral curves (`4` zero-counts + 4-byte CRC32).
+const STATE_BASE_LEN_V3: usize = 150;
 const MAX_POLYGON_VERTICES: usize = 4096;
 const MAX_METADATA_STR_BYTES: usize = 4096;
 const MAX_ASSET_IMAGE_BYTES: usize = 256 * 1024 * 1024; // 256 MiB safety ceiling
@@ -119,6 +123,7 @@ pub struct DecodedLayerState {
     center_y: f32,
     scale: f32,
     edit: EditParams,
+    curves: CurvesParams,
     texture: TextureParams,
     stylize: StylizeParams,
     crop: CropParams,
@@ -162,6 +167,10 @@ impl DecodedLayerState {
         self.edit
     }
 
+    pub fn curves_params(&self) -> CurvesParams {
+        self.curves.clone()
+    }
+
     pub fn texture_params(&self) -> TextureParams {
         self.texture
     }
@@ -191,6 +200,37 @@ impl DecodedLayerState {
     }
 }
 
+fn encode_curve_channel(out: &mut Vec<u8>, pts: &[[f32; 2]]) {
+    if is_channel_points_neutral(pts) {
+        out.push(0);
+        return;
+    }
+    let count = pts.len().min(MAX_CURVE_POINTS);
+    out.push(count as u8);
+    for &[x, y] in &pts[..count] {
+        out.extend_from_slice(&sanitize_finite(x, 0.0).clamp(0.0, 1.0).to_le_bytes());
+        out.extend_from_slice(&sanitize_finite(y, 0.0).clamp(0.0, 1.0).to_le_bytes());
+    }
+}
+
+fn decode_curve_channel(r: &mut ByteReader<'_>) -> Result<Vec<f32>, &'static str> {
+    let count = usize::from(r.read_u8()?);
+    if count == 0 {
+        return Ok(vec![0.0, 0.0, 1.0, 1.0]);
+    }
+    if count > MAX_CURVE_POINTS {
+        return Err("Persisted curve control-point count exceeds safety limit.");
+    }
+    let mut flat = Vec::with_capacity(count * 2);
+    for _ in 0..count {
+        let px = sanitize_finite(r.read_f32_le()?, 0.0).clamp(0.0, 1.0);
+        let py = sanitize_finite(r.read_f32_le()?, 0.0).clamp(0.0, 1.0);
+        flat.push(px);
+        flat.push(py);
+    }
+    Ok(flat)
+}
+
 /// Pack all non-destructive editing parameters and placement state of a single layer
 /// into a compact, CRC32-verified `"KPRI"` binary buffer.
 #[allow(clippy::too_many_arguments)]
@@ -204,6 +244,7 @@ pub fn encode_layer_state(
     center_y: f32,
     scale: f32,
     edit: &EditParams,
+    curves: &CurvesParams,
     texture: &TextureParams,
     stylize: &StylizeParams,
     crop: &CropParams,
@@ -257,7 +298,7 @@ pub fn encode_layer_state(
     let safe_scale = sanitize_finite(scale, 1.0).clamp(0.01, 20.0);
 
     let vertex_count = clean_vertices.len() as u16;
-    let total_len = STATE_BASE_LEN_V2 + clean_vertices.len() * 8;
+    let total_len = STATE_BASE_LEN_V3 + clean_vertices.len() * 8;
     let mut out = Vec::with_capacity(total_len);
 
     // Header (7 bytes in v2)
@@ -320,6 +361,12 @@ pub fn encode_layer_state(
         out.extend_from_slice(&py.to_le_bytes());
     }
 
+    // 4-channel sRGB Tone Curves (`Master`, `R`, `G`, `B`) — 4 bytes when neutral
+    encode_curve_channel(&mut out, curves.master_points());
+    encode_curve_channel(&mut out, curves.red_points());
+    encode_curve_channel(&mut out, curves.green_points());
+    encode_curve_channel(&mut out, curves.blue_points());
+
     // Trailing IEEE CRC-32 (4 bytes)
     let crc = crc32_ieee(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -350,15 +397,21 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     }
 
     let version = r.read_u8()?;
-    if version != LEGACY_STATE_VERSION_V1 && version != STATE_CODEC_VERSION {
+    if version != LEGACY_STATE_VERSION_V1
+        && version != LEGACY_STATE_VERSION_V2
+        && version != STATE_CODEC_VERSION
+    {
         return Err("Unsupported KPRI binary format version.");
     }
-    if version == STATE_CODEC_VERSION && bytes.len() < STATE_BASE_LEN_V2 {
+    if version == LEGACY_STATE_VERSION_V2 && bytes.len() < STATE_BASE_LEN_V2 {
         return Err("Persisted KPRI v2 layer state buffer is truncated.");
+    }
+    if version == STATE_CODEC_VERSION && bytes.len() < STATE_BASE_LEN_V3 {
+        return Err("Persisted KPRI v3 layer state buffer is truncated.");
     }
 
     let flags = r.read_u8()?;
-    let blend_mode = if version >= STATE_CODEC_VERSION {
+    let blend_mode = if version >= LEGACY_STATE_VERSION_V2 {
         sanitize_blend_mode(r.read_u8()?)
     } else {
         BLEND_NORMAL
@@ -439,8 +492,12 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     let expected_vertex_bytes = vertex_count
         .checked_mul(8)
         .ok_or("Polygon byte size overflow.")?;
-    if r.remaining() != expected_vertex_bytes {
-        return Err("Persisted KPRI buffer trailing byte length does not match vertex count.");
+    if version < STATE_CODEC_VERSION {
+        if r.remaining() != expected_vertex_bytes {
+            return Err("Persisted KPRI buffer trailing byte length does not match vertex count.");
+        }
+    } else if r.remaining() < expected_vertex_bytes + 4 {
+        return Err("Persisted KPRI v3 buffer missing trailing curve channels.");
     }
 
     let mut polygon_points_flat = Vec::with_capacity(vertex_count * 2);
@@ -450,6 +507,19 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
         polygon_points_flat.push(px);
         polygon_points_flat.push(py);
     }
+
+    let curves = if version >= STATE_CODEC_VERSION {
+        let m_flat = decode_curve_channel(&mut r)?;
+        let r_flat = decode_curve_channel(&mut r)?;
+        let g_flat = decode_curve_channel(&mut r)?;
+        let b_flat = decode_curve_channel(&mut r)?;
+        if r.remaining() != 0 {
+            return Err("Persisted KPRI v3 buffer contains unexpected trailing bytes.");
+        }
+        CurvesParams::new(&m_flat, &r_flat, &g_flat, &b_flat)
+    } else {
+        CurvesParams::neutral()
+    };
 
     let free_crop_closed = raw_closed && vertex_count >= 3;
     if free_crop_closed {
@@ -469,6 +539,7 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
         center_y,
         scale,
         edit,
+        curves,
         texture,
         stylize,
         crop,
@@ -669,8 +740,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_layer_state_preserves_all_params_and_closed_polygon() {
+    fn roundtrip_layer_state_preserves_all_params_curves_and_closed_polygon() {
         let edit = EditParams::new(0.08, -0.75, 1.35, 0.4, 0.25, -0.3, 0.2, -0.15, true);
+        let curves = CurvesParams::new(
+            &[0.0, 0.06, 0.25, 0.18, 0.75, 0.84, 1.0, 0.94],
+            &[0.0, 0.0, 0.5, 0.62, 1.0, 1.0],
+            &[0.0, 0.0, 1.0, 1.0], // neutral green -> compact 1-byte zero marker
+            &[0.0, 0.0, 0.5, 0.38, 1.0, 1.0],
+        );
         let texture = TextureParams::new(0.65, 1.8, 0.5, 0.3, 0.45, -0.6, 0.4, 0.7, 0.25);
         let stylize = StylizeParams::new(4, 1, true, 16, 1.25, 3, 2, 10.0, 30.0);
         let poly_flat = [0.15_f32, 0.2, 0.85, 0.25, 0.75, 0.9, 0.2, 0.8];
@@ -678,10 +755,11 @@ mod tests {
         crop.set_free_crop_polygon(&poly_flat, true, false);
 
         let encoded = encode_layer_state(
-            false, false, 0.72, 13, 0.35, 0.65, 0.55, &edit, &texture, &stylize, &crop, &poly_flat,
-            true, true, false,
+            false, false, 0.72, 13, 0.35, 0.65, 0.55, &edit, &curves, &texture, &stylize, &crop,
+            &poly_flat, true, true, false,
         );
-        assert_eq!(encoded.len(), STATE_BASE_LEN_V2 + 4 * 8);
+        // Base(150) + 4 poly pts(32) + master(4*8=32) + red(3*8=24) + green(0) + blue(3*8=24)
+        assert_eq!(encoded.len(), STATE_BASE_LEN_V3 + 4 * 8 + (4 + 3 + 3) * 8);
 
         let decoded = decode_layer_state_inner(&encoded).expect("valid KPRI state should decode");
         assert!(!decoded.visible());
@@ -692,6 +770,7 @@ mod tests {
         assert!((decoded.center_y() - 0.65).abs() < 1e-6);
         assert!((decoded.scale() - 0.55).abs() < 1e-6);
         assert_eq!(decoded.edit_params(), edit);
+        assert_eq!(decoded.curves_params(), curves);
         assert_eq!(decoded.texture_params(), texture);
         assert_eq!(decoded.stylize_params(), stylize);
         assert_eq!(decoded.crop_params(), crop);
@@ -704,14 +783,15 @@ mod tests {
     #[test]
     fn roundtrip_layer_state_preserves_unclosed_in_progress_polygon_draft() {
         let edit = EditParams::default();
+        let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
         let draft_pts = [0.25_f32, 0.3, 0.7, 0.6]; // 2 vertices, not yet closed
 
         let encoded = encode_layer_state(
-            true, true, 1.0, 0, 0.5, 0.5, 1.0, &edit, &texture, &stylize, &crop, &draft_pts, false,
-            false, true,
+            true, true, 1.0, 0, 0.5, 0.5, 1.0, &edit, &curves, &texture, &stylize, &crop,
+            &draft_pts, false, false, true,
         );
         let decoded = decode_layer_state_inner(&encoded).expect("draft polygon state must decode");
         assert!(decoded.visible());
@@ -719,6 +799,7 @@ mod tests {
         assert!(!decoded.free_crop_closed());
         assert!(decoded.free_crop_trim_bounds());
         assert_eq!(decoded.polygon_points_flat(), draft_pts);
+        assert!(decoded.curves_params().is_neutral());
         // Unclosed 2-point draft must not activate engine polygon mask
         assert!(!decoded.crop_params().has_polygon_mask());
     }
@@ -734,6 +815,7 @@ mod tests {
             0.5,
             1.0,
             &EditParams::default(),
+            &CurvesParams::neutral(),
             &TextureParams::neutral(),
             &StylizeParams::neutral(),
             &CropParams::neutral(),
@@ -742,6 +824,7 @@ mod tests {
             false,
             true,
         );
+        assert_eq!(encoded.len(), STATE_BASE_LEN_V3);
 
         // Bit-flip corruption must trip CRC32
         let mut flipped = encoded.clone();
@@ -755,8 +838,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_kpri_v1_buffer_decodes_seamlessly_with_normal_blend_mode() {
-        let v2 = encode_layer_state(
+    fn legacy_kpri_v1_and_v2_buffers_decode_seamlessly_with_neutral_curves() {
+        let v3_neutral = encode_layer_state(
             true,
             false,
             0.85,
@@ -765,6 +848,7 @@ mod tests {
             0.6,
             0.75,
             &EditParams::default(),
+            &CurvesParams::neutral(),
             &TextureParams::neutral(),
             &StylizeParams::neutral(),
             &CropParams::neutral(),
@@ -773,21 +857,38 @@ mod tests {
             false,
             true,
         );
-        // Strip byte 6 (`blend_mode`) and downgrade version byte 4 to `1`, recomputing CRC32
+
+        // Reconstruct a v2 buffer by stripping the 4 trailing zero-curve bytes + v3 crc
+        let mut v2_payload = Vec::with_capacity(STATE_BASE_LEN_V2);
+        v2_payload.extend_from_slice(&v3_neutral[0..4]); // "KPRI"
+        v2_payload.push(LEGACY_STATE_VERSION_V2);
+        v2_payload.extend_from_slice(&v3_neutral[5..v3_neutral.len() - 8]);
+        let crc_v2 = crc32_ieee(&v2_payload);
+        v2_payload.extend_from_slice(&crc_v2.to_le_bytes());
+        assert_eq!(v2_payload.len(), STATE_BASE_LEN_V2);
+
+        let decoded_v2 =
+            decode_layer_state_inner(&v2_payload).expect("legacy KPRI v2 record should decode");
+        assert_eq!(decoded_v2.blend_mode(), 13);
+        assert!(decoded_v2.curves_params().is_neutral());
+        assert!((decoded_v2.opacity() - 0.85).abs() < 1e-6);
+
+        // Strip byte 6 (`blend_mode`) from v2 and downgrade version byte 4 to `1`, recomputing CRC32
         let mut v1_payload = Vec::with_capacity(STATE_BASE_LEN_V1);
-        v1_payload.extend_from_slice(&v2[0..4]); // "KPRI"
+        v1_payload.extend_from_slice(&v2_payload[0..4]); // "KPRI"
         v1_payload.push(LEGACY_STATE_VERSION_V1);
-        v1_payload.push(v2[5]); // flags
-        v1_payload.extend_from_slice(&v2[7..v2.len() - 4]); // body without blend_mode or old crc
-        let crc = crc32_ieee(&v1_payload);
-        v1_payload.extend_from_slice(&crc.to_le_bytes());
+        v1_payload.push(v2_payload[5]); // flags
+        v1_payload.extend_from_slice(&v2_payload[7..v2_payload.len() - 4]); // body without blend_mode or old crc
+        let crc_v1 = crc32_ieee(&v1_payload);
+        v1_payload.extend_from_slice(&crc_v1.to_le_bytes());
         assert_eq!(v1_payload.len(), STATE_BASE_LEN_V1);
 
-        let decoded =
+        let decoded_v1 =
             decode_layer_state_inner(&v1_payload).expect("legacy KPRI v1 record should decode");
-        assert_eq!(decoded.blend_mode(), BLEND_NORMAL);
-        assert!((decoded.opacity() - 0.85).abs() < 1e-6);
-        assert!((decoded.center_x() - 0.4).abs() < 1e-6);
+        assert_eq!(decoded_v1.blend_mode(), BLEND_NORMAL);
+        assert!(decoded_v1.curves_params().is_neutral());
+        assert!((decoded_v1.opacity() - 0.85).abs() < 1e-6);
+        assert!((decoded_v1.center_x() - 0.4).abs() < 1e-6);
     }
 
     #[test]

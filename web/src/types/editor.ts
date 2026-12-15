@@ -1,10 +1,11 @@
 import type { BlendMode } from "./blend";
 import type { CropParamsData } from "./crop";
+import type { CurvesParamsData } from "./curves";
 import type { NormalizedRect } from "./layers";
 import type { StylizeParamsData } from "./stylize";
 import type { TextureParamsData } from "./texture";
 
-export type InspectorTab = "adjustments" | "effects" | "crop";
+export type InspectorTab = "adjustments" | "curves" | "effects" | "crop";
 
 export interface EditParamsData {
   /** Midtone-weighted linear brightness offset in [-0.15, 0.15] (0.0 = neutral) */
@@ -71,6 +72,15 @@ export interface FramePayload {
   renderMs: number;
 }
 
+export interface PreviewCurvesStatsPayload {
+  /** Packed Uint32Array(1024): [R(256), G(256), B(256), Luma(256)] */
+  histogramBuffer: ArrayBuffer;
+  /** Downsampled pre-curve RGB8 probe buffer (probeWidth * probeHeight * 3) */
+  probeBuffer: ArrayBuffer;
+  probeWidth: number;
+  probeHeight: number;
+}
+
 export type ExportFormat = "image/png" | "image/jpeg" | "image/webp";
 
 export interface ExportOptions {
@@ -90,6 +100,7 @@ export interface EncodeLayerStateInput {
   centerY: number;
   scale: number;
   params: EditParamsData;
+  curves: CurvesParamsData;
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
@@ -109,6 +120,7 @@ export interface RestoredLayerStatePayload {
   centerY: number;
   scale: number;
   params: EditParamsData;
+  curves: CurvesParamsData;
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
@@ -117,6 +129,7 @@ export interface RestoredLayerStatePayload {
 export interface CompositeExportLayerSpec {
   layerId: string;
   params: EditParamsData;
+  curves: CurvesParamsData;
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
@@ -147,6 +160,7 @@ export type WorkerRequest =
       type: "RENDER_PREVIEW";
       layerId: string;
       params: EditParamsData;
+      curves: CurvesParamsData;
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
@@ -156,6 +170,7 @@ export type WorkerRequest =
       requestId: number;
       layerId: string;
       params: EditParamsData;
+      curves: CurvesParamsData;
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
@@ -210,11 +225,13 @@ export type WorkerResponse =
       previewWidth: number;
       previewHeight: number;
       initialFrame: FramePayload;
+      curvesStats: PreviewCurvesStatsPayload;
     }
   | {
       type: "PREVIEW_FRAME";
       layerId: string;
       frame: FramePayload;
+      curvesStats: PreviewCurvesStatsPayload;
     }
   | {
       type: "FULL_FRAME";
@@ -256,6 +273,7 @@ export type WorkerResponse =
       previewHeight: number;
       originalFrame: FramePayload;
       editedFrame: FramePayload;
+      curvesStats: PreviewCurvesStatsPayload;
       decodedState: RestoredLayerStatePayload;
     }
   | {
