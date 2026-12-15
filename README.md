@@ -8,8 +8,11 @@ A fast, 100% client-side multi-layer web photo editor powered by **Rust**, **Web
 
 ### 1. Browser-Native Image & Multi-Layer Workflow
 - **Zero-Upload Local Decoding**: Drag & drop or open **JPEG, PNG, WebP, AVIF, BMP, or GIF** images with automatic EXIF orientation handling — processed entirely inside browser memory.
-- **Multi-Layer Canvas Overlays**: Stack unlimited overlay images on top of a base document via **Add Image** or by dropping files directly onto the canvas.
-- **Interactive On-Canvas Transforms**: Click to select layers, drag to translate with **magnetic background margin & center-line snap guides**, drag **4-corner handles** for proportional resizing, toggle layer visibility, reorder Z-depth (`Move Up` / `Move Down`), or reset layer placement in one click.
+- **Multi-Layer Canvas Overlays**: Stack unlimited overlay images on top of a base document via the **Add Image** button at the top of the left **Layers** sidebar (the single place for adding overlays, keeping the top toolbar uncluttered) or by dropping files directly onto the canvas.
+- **Interactive On-Canvas Transforms**: Click to select layers, drag to translate freely, drag **4-corner handles** for proportional resizing, toggle layer visibility, reorder Z-depth (`Move Up` / `Move Down`), or reset layer placement in one click.
+- **Hold-Shift Magnetic Alignment**: Layers move freely by default. Hold **`Shift`** while dragging to enable **magnetic margin & center-line snap guides** — the base image snaps relative to the canvas, and overlays snap relative to the base image. Pressing or releasing `Shift` mid-drag takes effect immediately (it is a temporary modifier, not a toggle), and the state resets automatically if the window loses focus or the tab is hidden.
+- **Contextual Shift Hint**: While you drag a layer, a compact hint in the bottom-left of the viewport reads **"Press Shift for Margins and Alignment"**, switching to **"Margins and Alignment Enabled"** while `Shift` is held. It never intercepts pointer events and disappears when the drag ends.
+- **Keyboard Delete for Overlays**: Press **`Backspace`** to delete the selected overlay layer, whether it was selected on the canvas or in the Layers sidebar. The base image is never deleted by the shortcut, and `Backspace` is ignored while typing in inputs, text areas, or editable fields, while an image is loading or exporting, or while the export dialog is open.
 - **Per-Layer Non-Destructive Pipeline**: Every layer maintains its own independent Crop, Pen Mask, Tone, Color, Texture, Stylize, Opacity, and Blending Mode state.
 
 ### 2. Layer Blending & Alpha Compositing (`Layers` Tab)
@@ -55,7 +58,7 @@ A fast, 100% client-side multi-layer web photo editor powered by **Rust**, **Web
 
 ### 6. Local WASM Session Persistence & Full-Res Export
 - **Offline Auto-Save (`IndexedDB` + WASM Binary Codecs)**: Active multi-layer sessions automatically persist and restore across browser reloads via CRC32-verified Rust WASM binary records (`"KPRI"` v2 layer edit state with v1 backward compatibility + `"KPIM"` v1 packed source image containers).
-- **Darkroom Controls & Full-Res Export**: Hold **`\`** (or press **Compare**) for instant Before/After preview, **double-click** any slider to reset to neutral, step zoom (`25%`–`300%`, `FIT`, `1:1`), inspect live WASM kernel execution time (`ms`), and export the full-resolution WASM-composited document to **PNG (Lossless / Indexed-Optimized)**, **JPEG**, or **WebP**.
+- **Darkroom Controls & Full-Res Export**: Hold **`\`** (or press **Compare**) for instant Before/After preview, hold **`Shift`** while dragging a layer for magnetic alignment, press **`Backspace`** to delete the selected overlay, **double-click** any slider to reset to neutral, step zoom (`25%`–`300%`, `FIT`, `1:1`), inspect live WASM kernel execution time (`ms`), and export the full-resolution WASM-composited document to **PNG (Lossless / Indexed-Optimized)**, **JPEG**, or **WebP**.
 
 ---
 

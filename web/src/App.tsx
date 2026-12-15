@@ -118,6 +118,48 @@ export function App() {
     };
   }, [documentInfo, hasEdits, setIsComparingOriginal]);
 
+  // Keyboard shortcut: Backspace deletes the selected OVERLAY layer (never the base image)
+  useEffect(() => {
+    const handleDeleteKey = (e: KeyboardEvent) => {
+      if (e.key !== "Backspace" || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+
+      if (isLoadingImage || isAddingLayer || isExporting || isExportDialogOpen) {
+        return;
+      }
+      if (!selectedLayerId || !selectedLayer || selectedLayer.isBackground) {
+        return;
+      }
+
+      e.preventDefault();
+      removeLayer(selectedLayerId);
+    };
+
+    window.addEventListener("keydown", handleDeleteKey);
+    return () => {
+      window.removeEventListener("keydown", handleDeleteKey);
+    };
+  }, [
+    selectedLayer,
+    selectedLayerId,
+    removeLayer,
+    isLoadingImage,
+    isAddingLayer,
+    isExporting,
+    isExportDialogOpen,
+  ]);
+
   return (
     <div className="h-screen w-screen flex flex-col bg-black text-white overflow-hidden">
       <TopBar
