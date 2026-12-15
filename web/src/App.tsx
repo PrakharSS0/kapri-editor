@@ -133,7 +133,6 @@ export function App() {
         isExporting={isExporting}
         isSessionSaved={isSessionSaved}
         onSelectFile={uploadImage}
-        onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
         onCloseDocument={closeDocument}

@@ -5,7 +5,6 @@ import {
   Eye,
   FolderOpen,
   HardDrive,
-  ImagePlus,
   RotateCcw,
   X,
   Zap,
@@ -25,7 +24,6 @@ interface TopBarProps {
   isExporting: boolean;
   isSessionSaved: boolean;
   onSelectFile: (file: File) => void;
-  onAddOverlayImage: (file: File) => void;
   onSetComparing: (comparing: boolean) => void;
   onResetAll: () => void;
   onCloseDocument: () => void;
@@ -45,27 +43,17 @@ export function TopBar({
   isExporting,
   isSessionSaved,
   onSelectFile,
-  onAddOverlayImage,
   onSetComparing,
   onResetAll,
   onCloseDocument,
   onOpenExport,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const addImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       onSelectFile(file);
-    }
-    e.target.value = "";
-  };
-
-  const handleOverlayFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onAddOverlayImage(file);
     }
     e.target.value = "";
   };
@@ -76,7 +64,7 @@ export function TopBar({
 
   return (
     <header className="relative h-14 shrink-0 border-b border-ink-800/80 bg-black px-4 flex items-center justify-between gap-4 select-none">
-      <div className="pointer-events-none absolute inset-x-0 -bottom-px h-px bg-gradient-to-r from-transparent via-accent-500/50 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 -bottom-px h-px bg-linear-to-r from-transparent via-accent-500/50 to-transparent" />
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-2.5">
           <img
@@ -99,7 +87,7 @@ export function TopBar({
         {metadata && (
           <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-ink-800 min-w-0">
             <span
-              className="text-xs font-medium text-ink-300 truncate max-w-[200px]"
+              className="text-xs font-medium text-ink-300 truncate max-w-50"
               title={metadata.fileName}
             >
               {metadata.fileName}
@@ -144,14 +132,6 @@ export function TopBar({
           className="hidden"
         />
 
-        <input
-          ref={addImageInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif"
-          onChange={handleOverlayFileChange}
-          className="hidden"
-        />
-
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
@@ -164,17 +144,6 @@ export function TopBar({
 
         {metadata && (
           <>
-            <button
-              type="button"
-              onClick={() => addImageInputRef.current?.click()}
-              disabled={isLoadingImage || isAddingLayer || isExporting}
-              title="Add an image overlay layer on top of the canvas"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-500/15 hover:bg-accent-500/25 text-accent-300 border border-accent-500/40 transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>Add Image</span>
-            </button>
-
             <button
               type="button"
               onPointerDown={() => onSetComparing(true)}
@@ -223,7 +192,7 @@ export function TopBar({
                   ? "Export full-resolution composite"
                   : "Enable at least one visible layer to export"
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-sm shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 stroke-[2.3]" />
               <span>Export Full-Res</span>
