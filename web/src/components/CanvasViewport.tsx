@@ -55,6 +55,8 @@ interface LayerDragSession {
   pointerId: number;
   startClientX: number;
   startClientY: number;
+  lastClientX: number;
+  lastClientY: number;
   stageWidth: number;
   stageHeight: number;
   startPlacement: LayerPlacement;
@@ -123,6 +125,9 @@ export function CanvasViewport({
   >(new Map());
   const compositeBufferRef = useRef<ImageData | null>(null);
   const dragSessionRef = useRef<LayerDragSession | null>(null);
+  // Shift acts as a temporary modifier: magnetic snapping + guides only while held
+  const shiftHeldRef = useRef(false);
+  const reapplyDragForModifierRef = useRef<() => void>(() => { });
 
   const [wasmCompositorReady, setWasmCompositorReady] = useState(() =>
     isMainThreadWasmCompositorReady()
@@ -130,6 +135,9 @@ export function CanvasViewport({
   const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
   const [isDragOverlay, setIsDragOverlay] = useState(false);
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
+  // Mirrors of the drag/Shift refs so the contextual hint re-renders on change
+  const [isMoveDragging, setIsMoveDragging] = useState(false);
+  const [isShiftHeld, setIsShiftHeld] = useState(false);
   const [activeMargins, setActiveMargins] = useState<{
     guides: BackgroundMarginGuides;
     snappedX: HorizontalSnapTarget;
@@ -189,10 +197,10 @@ export function CanvasViewport({
       }
       const expectedCroppedPrev = hasActiveCropBox(layer.cropParams)
         ? resolvePixelCropDimensions(
-            layer.cropParams,
-            layer.metadata.previewWidth,
-            layer.metadata.previewHeight
-          )
+          layer.cropParams,
+          layer.metadata.previewWidth,
+          layer.metadata.previewHeight
+        )
         : null;
       const isUncroppedPreviewInFlight =
         expectedCroppedPrev !== null &&
@@ -330,6 +338,38 @@ export function CanvasViewport({
     setZoomScale("fit");
   }, [documentInfo.id]);
 
+  // Keep the latest drag re-evaluation callback reachable from stable key listeners
+  useEffect(() => {
+    reapplyDragForModifierRef.current = reapplyDragForModifier;
+  });
+
+  // Track Shift as a temporary modifier; re-evaluate an in-progress drag immediately
+  useEffect(() => {
+    const setShift = (held: boolean) => {
+      if (shiftHeldRef.current === held) return;
+      shiftHeldRef.current = held;
+      setIsShiftHeld(held);
+      reapplyDragForModifierRef.current();
+    };
+    const handleKey = (e: KeyboardEvent) => setShift(e.shiftKey);
+    const handleReset = () => setShift(false);
+    const handleVisibility = () => {
+      if (document.hidden) setShift(false);
+    };
+
+    window.addEventListener("keydown", handleKey);
+    window.addEventListener("keyup", handleKey);
+    window.addEventListener("blur", handleReset);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("keyup", handleKey);
+      window.removeEventListener("blur", handleReset);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      shiftHeldRef.current = false;
+    };
+  }, []);
+
   const beginLayerDrag = (
     layer: LayerState,
     rect: NormalizedRect,
@@ -340,6 +380,8 @@ export function CanvasViewport({
     e.stopPropagation();
 
     onSelectLayer(layer.id);
+    shiftHeldRef.current = e.shiftKey;
+    setIsShiftHeld(e.shiftKey);
 
     const canvasEl = canvasRef.current;
     const overlayEl = stageOverlayRef.current;
@@ -354,11 +396,11 @@ export function CanvasViewport({
       const refFrame: NormalizedRect =
         !layer.isBackground && bgLayer && bgLayer.visible && !singleCroppedOutput
           ? computeLayerVisibleRect(
-              bgLayer,
-              documentInfo.fullWidth,
-              documentInfo.fullHeight,
-              false
-            )
+            bgLayer,
+            documentInfo.fullWidth,
+            documentInfo.fullHeight,
+            false
+          )
           : { left: 0, top: 0, width: 1, height: 1 };
       margins = computeBackgroundMargins(
         refFrame,
@@ -369,12 +411,15 @@ export function CanvasViewport({
 
     overlayEl.setPointerCapture(e.pointerId);
     setDraggingLayerId(layer.id);
+    setIsMoveDragging(handle === "move");
     dragSessionRef.current = {
       layerId: layer.id,
       handle,
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
       stageWidth: stageRect.width,
       stageHeight: stageRect.height,
       startPlacement: { ...layer.placement },
@@ -384,9 +429,60 @@ export function CanvasViewport({
     };
   };
 
+  const applyMoveDrag = (
+    session: LayerDragSession,
+    clientX: number,
+    clientY: number
+  ) => {
+    const rawDx = (clientX - session.startClientX) / session.stageWidth;
+    const rawDy = (clientY - session.startClientY) / session.stageHeight;
+
+    let appliedDx = rawDx;
+    let appliedDy = rawDy;
+
+    if (session.margins && shiftHeldRef.current) {
+      const threshX = SNAP_THRESHOLD_PX / session.stageWidth;
+      const threshY = SNAP_THRESHOLD_PX / session.stageHeight;
+      const snap = snapTranslationToMargins(
+        session.startRect,
+        rawDx,
+        rawDy,
+        session.margins,
+        threshX,
+        threshY
+      );
+      appliedDx = snap.snappedDx;
+      appliedDy = snap.snappedDy;
+      setActiveMargins({
+        guides: session.margins,
+        snappedX: snap.snappedX,
+        snappedY: snap.snappedY,
+      });
+    } else {
+      setActiveMargins(null);
+    }
+
+    onUpdateLayerPlacement(session.layerId, {
+      ...session.startPlacement,
+      centerX: clamp(session.startPlacement.centerX + appliedDx, -1.5, 2.5),
+      centerY: clamp(session.startPlacement.centerY + appliedDy, -1.5, 2.5),
+    });
+  };
+
+  const reapplyDragForModifier = () => {
+    const session = dragSessionRef.current;
+    if (!session || session.handle !== "move" || !session.hasMoved) return;
+    applyMoveDrag(session, session.lastClientX, session.lastClientY);
+  };
+
   const handleLayerPointerMove = (e: React.PointerEvent) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== e.pointerId) return;
+
+    session.lastClientX = e.clientX;
+    session.lastClientY = e.clientY;
+    shiftHeldRef.current = e.shiftKey;
+    setIsShiftHeld(e.shiftKey);
 
     const rawDx = (e.clientX - session.startClientX) / session.stageWidth;
     const rawDy = (e.clientY - session.startClientY) / session.stageHeight;
@@ -404,34 +500,7 @@ export function CanvasViewport({
         session.hasMoved = true;
       }
 
-      let appliedDx = rawDx;
-      let appliedDy = rawDy;
-
-      if (session.margins) {
-        const threshX = SNAP_THRESHOLD_PX / session.stageWidth;
-        const threshY = SNAP_THRESHOLD_PX / session.stageHeight;
-        const snap = snapTranslationToMargins(
-          session.startRect,
-          rawDx,
-          rawDy,
-          session.margins,
-          threshX,
-          threshY
-        );
-        appliedDx = snap.snappedDx;
-        appliedDy = snap.snappedDy;
-        setActiveMargins({
-          guides: session.margins,
-          snappedX: snap.snappedX,
-          snappedY: snap.snappedY,
-        });
-      }
-
-      onUpdateLayerPlacement(session.layerId, {
-        ...session.startPlacement,
-        centerX: clamp(session.startPlacement.centerX + appliedDx, -1.5, 2.5),
-        centerY: clamp(session.startPlacement.centerY + appliedDy, -1.5, 2.5),
-      });
+      applyMoveDrag(session, e.clientX, e.clientY);
       return;
     }
 
@@ -474,6 +543,7 @@ export function CanvasViewport({
     if (session && session.pointerId === e.pointerId) {
       dragSessionRef.current = null;
       setDraggingLayerId(null);
+      setIsMoveDragging(false);
       setActiveMargins(null);
       if (stageOverlayRef.current?.hasPointerCapture(e.pointerId)) {
         stageOverlayRef.current.releasePointerCapture(e.pointerId);
@@ -517,29 +587,29 @@ export function CanvasViewport({
   const cropHostRect =
     showCropOverlay && selectedLayer
       ? computeLayerUncroppedRect(
-          selectedLayer,
-          documentInfo.fullWidth,
-          documentInfo.fullHeight
-        )
+        selectedLayer,
+        documentInfo.fullWidth,
+        documentInfo.fullHeight
+      )
       : null;
 
   // Prefer the selected layer if it uses Dithering / Halftone / Pixel Scale; otherwise fall back to topmost active stylized layer
   const activeStylizedLayer =
     selectedLayer &&
-    selectedLayer.visible &&
-    !isNeutralStylizeParams(selectedLayer.stylizeParams)
+      selectedLayer.visible &&
+      !isNeutralStylizeParams(selectedLayer.stylizeParams)
       ? selectedLayer
       : [...layers]
-          .reverse()
-          .find((l) => l.visible && !isNeutralStylizeParams(l.stylizeParams)) ??
-        null;
+        .reverse()
+        .find((l) => l.visible && !isNeutralStylizeParams(l.stylizeParams)) ??
+      null;
 
   const stylizedFullCropDims = activeStylizedLayer
     ? resolvePixelCropDimensions(
-        activeStylizedLayer.cropParams,
-        activeStylizedLayer.metadata.fullWidth,
-        activeStylizedLayer.metadata.fullHeight
-      )
+      activeStylizedLayer.cropParams,
+      activeStylizedLayer.metadata.fullWidth,
+      activeStylizedLayer.metadata.fullHeight
+    )
     : null;
   const stylizedFullWidth = stylizedFullCropDims?.width ?? 0;
   const stylizedFullHeight = stylizedFullCropDims?.height ?? 0;
@@ -594,31 +664,29 @@ export function CanvasViewport({
     >
       {/* Canvas Stage */}
       <div
-        className={`flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 ${
-          zoomScale === "fit" ? "overflow-hidden" : "overflow-auto"
-        }`}
+        className={`flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 ${zoomScale === "fit" ? "overflow-hidden" : "overflow-auto"
+          }`}
       >
         <div
-          className={`relative shadow-2xl shadow-black/70 ring-1 ring-ink-800/90 kapri-checkerboard rounded-sm ${
-            zoomScale === "fit"
+          className={`relative shadow-2xl shadow-black/70 ring-1 ring-ink-800/90 kapri-checkerboard rounded-sm ${zoomScale === "fit"
               ? "max-w-full max-h-full flex items-center justify-center"
               : "shrink-0"
-          }`}
+            }`}
         >
           <canvas
             ref={canvasRef}
             style={
               zoomScale === "fit"
                 ? {
-                    maxWidth: "100%",
-                    maxHeight: "calc(100vh - 8.5rem)",
-                    width: "auto",
-                    height: "auto",
-                  }
+                  maxWidth: "100%",
+                  maxHeight: "calc(100vh - 8.5rem)",
+                  width: "auto",
+                  height: "auto",
+                }
                 : {
-                    width: `${Math.round(canvasWidth * zoomScale)}px`,
-                    height: `${Math.round(canvasHeight * zoomScale)}px`,
-                  }
+                  width: `${Math.round(canvasWidth * zoomScale)}px`,
+                  height: `${Math.round(canvasHeight * zoomScale)}px`,
+                }
             }
             className="block"
           />
@@ -640,11 +708,11 @@ export function CanvasViewport({
                 const rect: NormalizedRect = singleCroppedOutput
                   ? { left: 0, top: 0, width: 1, height: 1 }
                   : computeLayerVisibleRect(
-                      layer,
-                      documentInfo.fullWidth,
-                      documentInfo.fullHeight,
-                      false
-                    );
+                    layer,
+                    documentInfo.fullWidth,
+                    documentInfo.fullHeight,
+                    false
+                  );
 
                 const showSubtleBgBox =
                   layer.isBackground &&
@@ -677,9 +745,8 @@ export function CanvasViewport({
                       height: `${rect.height * 100}%`,
                       zIndex: idx + 1,
                     }}
-                    className={`absolute transition-shadow ${boxBorderClass} ${
-                      isDragging ? "cursor-grabbing" : "cursor-grab"
-                    }`}
+                    className={`absolute transition-shadow ${boxBorderClass} ${isDragging ? "cursor-grabbing" : "cursor-grab"
+                      }`}
                   >
                     {showHandles && (
                       <>
@@ -740,11 +807,10 @@ export function CanvasViewport({
                       top: `${activeMargins.guides.frame.top * 100}%`,
                       height: `${activeMargins.guides.frame.height * 100}%`,
                     }}
-                    className={`absolute -translate-x-1/2 ${
-                      isSnapped
+                    className={`absolute -translate-x-1/2 ${isSnapped
                         ? "w-[1.5px] bg-accent-400 shadow-[0_0_8px_rgba(227,3,252,0.85)]"
                         : "w-0 border-l border-dashed border-accent-300/45"
-                    }`}
+                      }`}
                   />
                 );
               })}
@@ -764,11 +830,10 @@ export function CanvasViewport({
                       left: `${activeMargins.guides.frame.left * 100}%`,
                       width: `${activeMargins.guides.frame.width * 100}%`,
                     }}
-                    className={`absolute -translate-y-1/2 ${
-                      isSnapped
+                    className={`absolute -translate-y-1/2 ${isSnapped
                         ? "h-[1.5px] bg-accent-400 shadow-[0_0_8px_rgba(227,3,252,0.85)]"
                         : "h-0 border-t border-dashed border-accent-300/45"
-                    }`}
+                      }`}
                   />
                 );
               })}
@@ -814,6 +879,32 @@ export function CanvasViewport({
         </div>
       </div>
 
+      {/* Contextual Shift hint (bottom-left corner, only while moving a layer) */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-hidden={!isMoveDragging}
+        className={`pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-ink-950/80 backdrop-blur-sm border text-[11px] font-medium shadow-md shadow-black/40 transition-opacity duration-150 ${isMoveDragging ? "opacity-100" : "opacity-0"
+          } ${isShiftHeld
+            ? "border-accent-500/50 text-accent-300"
+            : "border-ink-800 text-ink-300"
+          }`}
+      >
+        <kbd
+          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none ${isShiftHeld
+              ? "bg-accent-500/20 border-accent-500/50 text-accent-200"
+              : "bg-ink-900 border-ink-700 text-ink-400"
+            }`}
+        >
+          ⇧ Shift
+        </kbd>
+        <span>
+          {isShiftHeld
+            ? "Margins and Alignment Enabled"
+            : "Press Shift for Margins and Alignment"}
+        </span>
+      </div>
+
       {/* Bottom Floating Viewport HUD */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl bg-ink-900/90 backdrop-blur-md border border-ink-800 shadow-lg text-xs text-ink-300">
         <button
@@ -829,11 +920,10 @@ export function CanvasViewport({
           type="button"
           onClick={() => setZoomScale("fit")}
           title="Fit image to viewport"
-          className={`px-2 py-1 rounded-lg font-mono text-[11px] transition-colors cursor-pointer ${
-            zoomScale === "fit"
+          className={`px-2 py-1 rounded-lg font-mono text-[11px] transition-colors cursor-pointer ${zoomScale === "fit"
               ? "bg-ink-800 text-accent-400 font-semibold"
               : "hover:bg-ink-800 text-ink-300"
-          }`}
+            }`}
         >
           {zoomScale === "fit" ? "FIT" : `${Math.round(zoomScale * 100)}%`}
         </button>
@@ -842,11 +932,10 @@ export function CanvasViewport({
           type="button"
           onClick={() => setZoomScale(1)}
           title="1:1 Preview Pixels"
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-            zoomScale === 1
+          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zoomScale === 1
               ? "bg-ink-800 text-accent-400"
               : "hover:bg-ink-800 text-ink-400 hover:text-ink-100"
-          }`}
+            }`}
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
@@ -876,9 +965,8 @@ export function CanvasViewport({
           )} raw RGB → ${formatByteSize(
             compressionStats.compressedBytes
           )} (${compressionStats.detailLabel})`}
-          className={`absolute bottom-14 sm:bottom-3 right-3 z-20 flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-ink-900/92 backdrop-blur-md border border-accent-500/35 shadow-lg shadow-black/50 transition-opacity ${
-            isComparingOriginal ? "opacity-55" : "opacity-100"
-          }`}
+          className={`absolute bottom-14 sm:bottom-3 right-3 z-20 flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-ink-900/92 backdrop-blur-md border border-accent-500/35 shadow-lg shadow-black/50 transition-opacity ${isComparingOriginal ? "opacity-55" : "opacity-100"
+            }`}
         >
           <div className="w-7 h-7 rounded-lg bg-accent-500/15 border border-accent-500/30 flex items-center justify-center shrink-0">
             <TrendingDown className="w-3.5 h-3.5 text-accent-400" />
@@ -893,7 +981,7 @@ export function CanvasViewport({
                 −{compressionStats.savedPercent.toFixed(1)}%
               </span>
             </div>
-            <div className="mt-0.5 text-[10px] font-mono text-ink-400 tabular-nums truncate max-w-[240px]">
+            <div className="mt-0.5 text-[10px] font-mono text-ink-400 tabular-nums truncate max-w-60">
               {layers.length > 1 ? `${activeStylizedLayer.name} · ` : ""}
               {formatByteSize(compressionStats.originalBytes)} →{" "}
               {formatByteSize(compressionStats.compressedBytes)} ·{" "}
