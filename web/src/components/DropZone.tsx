@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
-import logo from "../assets/logo.svg";
+import logo from "../assets/logo.png";
 
 interface DropZoneProps {
   isLoading: boolean;
@@ -68,16 +68,16 @@ export function DropZone({
           className="hidden"
         />
 
-        <div className="mx-auto w-12 h-12 mb-4 flex items-center justify-center">
+        <div className="mx-auto w-14 h-14 mb-4 flex items-center justify-center">
           {isLoading || isRestoringSession ? (
             <Loader2 className="w-6 h-6 text-white animate-spin" />
           ) : (
             <img
               src={logo}
               alt="Kapri logo"
-              width={48}
-              height={48}
-              className="w-12 h-12 border border-ink-700 object-cover"
+              width={768}
+              height={768}
+              className="w-14 h-14 object-contain"
             />
           )}
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import logo from "../assets/logo.svg";
+import logo from "../assets/logo-icon.png";
 import { Check, Download, Eye, HardDrive, Zap } from "lucide-react";
 import type { CropToolMode } from "../types/crop";
 import type { ExportFormat, ImageMetadata, InspectorTab } from "../types/editor";
@@ -400,9 +400,9 @@ export function TopBar({
           <img
             src={logo}
             alt="Kapri logo"
-            width={22}
-            height={22}
-            className="w-5.5 h-5.5 border border-ink-600 object-cover"
+            width={24}
+            height={24}
+            className="w-6 h-6 object-cover"
           />
           <span className="text-xs font-semibold tracking-tight text-white">
             Kapri

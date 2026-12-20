@@ -6,6 +6,7 @@ import { ExportDialog } from "./components/ExportDialog";
 import { HelpDialog, type HelpSection } from "./components/HelpDialog";
 import { InspectorSidebar } from "./components/InspectorSidebar";
 import { LayersSidebar } from "./components/LayersSidebar";
+import { SplashScreen } from "./components/SplashScreen";
 import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
 import type { ExportFormat } from "./types/editor";
@@ -399,6 +400,8 @@ export function App() {
           onConfirmExport={exportFullResolution}
         />
       )}
+
+      <SplashScreen />
 
       <HelpDialog
         isOpen={helpSection !== null}
