@@ -1,30 +1,29 @@
 @import "tailwindcss";
 
-/* Kapri palette: black, purple (#e303fc) and white */
 @theme {
-  --color-accent-50: #fdf2ff;
-  --color-accent-100: #fbe3ff;
-  --color-accent-200: #f6c6ff;
-  --color-accent-300: #f09bff;
-  --color-accent-400: #ea5cfe;
-  --color-accent-500: #e303fc;
-  --color-accent-600: #c002d6;
-  --color-accent-700: #9c02ad;
-  --color-accent-800: #7a0388;
-  --color-accent-900: #5c0466;
-  --color-accent-950: #3a0042;
+  --color-accent-50: #ffffff;
+  --color-accent-100: #f5f5f5;
+  --color-accent-200: #e5e5e5;
+  --color-accent-300: #ffffff;
+  --color-accent-400: #ffffff;
+  --color-accent-500: #ffffff;
+  --color-accent-600: #d4d4d4;
+  --color-accent-700: #a3a3a3;
+  --color-accent-800: #525252;
+  --color-accent-900: #262626;
+  --color-accent-950: #141414;
 
   --color-ink-50: #fafafa;
-  --color-ink-100: #f5f4f7;
-  --color-ink-200: #e6e4ea;
-  --color-ink-300: #d0cdd7;
-  --color-ink-400: #a29eac;
-  --color-ink-500: #75717f;
-  --color-ink-600: #524e5b;
-  --color-ink-700: #37343f;
-  --color-ink-800: #23212a;
-  --color-ink-900: #141318;
-  --color-ink-950: #08080a;
+  --color-ink-100: #f0f0f0;
+  --color-ink-200: #dcdcdc;
+  --color-ink-300: #b8b8b8;
+  --color-ink-400: #8c8c8c;
+  --color-ink-500: #6b6b6b;
+  --color-ink-600: #484848;
+  --color-ink-700: #2e2e2e;
+  --color-ink-800: #1f1f1f;
+  --color-ink-900: #141414;
+  --color-ink-950: #0c0c0c;
 }
 
 @layer base {
@@ -34,8 +33,8 @@
 
   body {
     margin: 0;
-    background: #000;
-    color: #fff;
+    background: #090909;
+    color: #f0f0f0;
     font-family:
       "Inter",
       -apple-system,
@@ -50,30 +49,126 @@
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: transparent;
+    background: #0c0c0c;
   }
   ::-webkit-scrollbar-thumb {
-    background: #23212a;
-    border-radius: 9999px;
+    background: #292929;
+    border: 1px solid #141414;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #5c0466;
+    background: #3d3d3d;
   }
 }
 
-/* Subtle purple glow behind the empty state / canvas area */
-.kapri-glow {
-  background:
-    radial-gradient(ellipse 60% 45% at 50% 40%, rgba(227, 3, 252, 0.07), transparent 70%),
-    #000;
+/* Neutral darkroom surround without background pattern interference */
+.kapri-stage {
+  background-color: #090909;
 }
 
+/* Tactile beveled button */
+.retro-btn {
+  border-radius: 2px;
+  background-color: #181818;
+  color: #e0e0e0;
+  border-top: 1px solid #3a3a3a;
+  border-left: 1px solid #3a3a3a;
+  border-right: 1px solid #1f1f1f;
+  border-bottom: 1px solid #1f1f1f;
+  box-shadow: 0 1px 0 #000000;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease,
+    border-color 100ms ease;
+}
+
+.retro-btn:hover:not(:disabled) {
+  background-color: #232323;
+  color: #ffffff;
+  border-top-color: #525252;
+  border-left-color: #525252;
+}
+
+.retro-btn:active:not(:disabled) {
+  background-color: #101010;
+  border-top-color: #1c1c1c;
+  border-left-color: #1c1c1c;
+  border-right-color: #383838;
+  border-bottom-color: #383838;
+  box-shadow: none;
+}
+
+/* Active / depressed toggle state */
+.retro-btn-active {
+  border-radius: 2px;
+  background-color: #f0f0f0;
+  color: #0a0a0a;
+  border: 1px solid #ffffff;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.25);
+  transition: background-color 100ms ease;
+}
+
+.retro-btn-active:hover:not(:disabled) {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+/* Primary action button */
+.retro-btn-primary {
+  border-radius: 2px;
+  background-color: #f2f2f2;
+  color: #090909;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #8c8c8c;
+  border-bottom: 1px solid #8c8c8c;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  transition: background-color 100ms ease;
+}
+
+.retro-btn-primary:hover:not(:disabled) {
+  background-color: #ffffff;
+}
+
+.retro-btn-primary:active:not(:disabled) {
+  background-color: #dcdcdc;
+  border-top-color: #8c8c8c;
+  border-left-color: #8c8c8c;
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+/* Subtle panel group container (used sparingly for layer items and sub-panels) */
+.retro-card {
+  border-radius: 2px;
+  background-color: #131313;
+  border: 1px solid #242424;
+}
+
+/* Inset field for inputs, curve graph, and drop target */
+.retro-well {
+  border-radius: 2px;
+  background-color: #080808;
+  border-top: 1px solid #1c1c1c;
+  border-left: 1px solid #1c1c1c;
+  border-right: 1px solid #2e2e2e;
+  border-bottom: 1px solid #2e2e2e;
+}
+
+/* Clean dialog, menu, and floating toolbar frame */
+.retro-window {
+  border-radius: 2px;
+  background-color: #111111;
+  border: 1px solid #333333;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+/* Precision rectangular range slider */
 input[type="range"].kapri-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
-  border-radius: 9999px;
-  background: #23212a;
+  height: 4px;
+  border-radius: 1px;
+  background: #222222;
   outline: none;
   cursor: pointer;
 }
@@ -81,59 +176,54 @@ input[type="range"].kapri-slider {
 input[type="range"].kapri-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 2px solid #000;
-  box-shadow: 0 0 0 1px rgba(227, 3, 252, 0.35), 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition:
-    transform 100ms ease,
-    background-color 100ms ease,
-    box-shadow 100ms ease;
+  width: 9px;
+  height: 16px;
+  border-radius: 1px;
+  background: #e5e5e5;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #595959;
+  border-bottom: 1px solid #595959;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  transition: background-color 100ms ease;
 }
 
 input[type="range"].kapri-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-  background: #e303fc;
-  box-shadow: 0 0 10px rgba(227, 3, 252, 0.6);
+  background: #ffffff;
 }
 
 input[type="range"].kapri-slider:active::-webkit-slider-thumb {
-  transform: scale(1.18);
-  background: #e303fc;
-  box-shadow: 0 0 14px rgba(227, 3, 252, 0.75);
+  background: #ffffff;
 }
 
 input[type="range"].kapri-slider::-moz-range-thumb {
-  width: 15px;
-  height: 15px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 2px solid #000;
-  box-shadow: 0 0 0 1px rgba(227, 3, 252, 0.35), 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition:
-    transform 100ms ease,
-    background-color 100ms ease;
+  width: 9px;
+  height: 16px;
+  border-radius: 1px;
+  background: #e5e5e5;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #595959;
+  border-bottom: 1px solid #595959;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
 }
 
 input[type="range"].kapri-slider::-moz-range-thumb:hover {
-  transform: scale(1.12);
-  background: #e303fc;
+  background: #ffffff;
 }
 
-/* Transparency checkerboard for PNG/WebP cutouts */
+/* Neutral transparency checkerboard for PNG/WebP cutouts */
 .kapri-checkerboard {
-  background-color: #0c0b0e;
+  background-color: #0e0e0e;
   background-image:
-    linear-gradient(45deg, #17151b 25%, transparent 25%),
-    linear-gradient(-45deg, #17151b 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #17151b 75%),
-    linear-gradient(-45deg, transparent 75%, #17151b 75%);
-  background-size: 20px 20px;
+    linear-gradient(45deg, #181818 25%, transparent 25%),
+    linear-gradient(-45deg, #181818 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #181818 75%),
+    linear-gradient(-45deg, transparent 75%, #181818 75%);
+  background-size: 16px 16px;
   background-position:
     0 0,
-    0 10px,
-    10px -10px,
-    -10px 0;
+    0 8px,
+    8px -8px,
+    -8px 0;
 }

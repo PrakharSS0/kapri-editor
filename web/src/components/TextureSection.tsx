@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { RangeSlider } from "./RangeSlider";
 import {
   NEUTRAL_TEXTURE_PARAMS,
@@ -35,19 +35,20 @@ export function TextureSection({
     Math.abs(texture.vignetteFeather - NEUTRAL_TEXTURE_PARAMS.vignetteFeather) > 1e-4 ||
     Math.abs(texture.vignetteRoundness - NEUTRAL_TEXTURE_PARAMS.vignetteRoundness) > 1e-4;
 
-  const sharpenExpanded = showSharpenOptions || texture.sharpness > 1e-4 || hasSharpenSubEdits;
+  const sharpenExpanded =
+    showSharpenOptions || texture.sharpness > 1e-4 || hasSharpenSubEdits;
   const vignetteExpanded =
-    showVignetteOptions || Math.abs(texture.vignetteAmount) > 1e-4 || hasVignetteSubEdits;
+    showVignetteOptions ||
+    Math.abs(texture.vignetteAmount) > 1e-4 ||
+    hasVignetteSubEdits;
 
   return (
-    <section>
-      <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-        <Sparkles className="w-3.5 h-3.5 text-ink-400" />
-        <span>Texture</span>
-      </div>
+    <section className="pt-3.5 border-t border-ink-800">
+      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+        Texture
+      </h3>
 
-      <div className="divide-y divide-ink-900/70">
-        {/* 1. Sharpness + Collapsible Radius / Detail / Masking */}
+      <div>
         <div className="pb-1">
           <RangeSlider
             label="Sharpness"
@@ -57,7 +58,7 @@ export function TextureSection({
             step={0.01}
             neutral={NEUTRAL_TEXTURE_PARAMS.sharpness}
             formatValue={(v) => `${Math.round(v * 100)}`}
-            hint="Boost edge acutance contrast along object boundaries"
+            hint="Edge contrast sharpening"
             disabled={disabled}
             onChange={(val) => onChange("sharpness", val)}
             onReset={() => onReset("sharpness")}
@@ -66,18 +67,18 @@ export function TextureSection({
           <button
             type="button"
             onClick={() => setShowSharpenOptions((v) => !v)}
-            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-ink-500 hover:text-ink-300 transition-colors cursor-pointer"
+            className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-ink-400 hover:text-ink-200 transition-colors cursor-pointer"
           >
             {sharpenExpanded ? (
               <ChevronDown className="w-3 h-3" />
             ) : (
               <ChevronRight className="w-3 h-3" />
             )}
-            <span>Radius, Detail & Masking</span>
+            <span>Radius, Detail &amp; Masking</span>
           </button>
 
           {sharpenExpanded && (
-            <div className="ml-2 pl-3 mb-2 border-l border-ink-800/80 space-y-0.5">
+            <div className="ml-1.5 pl-3 mb-2 border-l border-ink-800 space-y-0.5">
               <RangeSlider
                 compact
                 label="Radius"
@@ -87,7 +88,7 @@ export function TextureSection({
                 step={0.1}
                 neutral={NEUTRAL_TEXTURE_PARAMS.sharpenRadius}
                 formatValue={(v) => `${v.toFixed(1)} px`}
-                hint="Width of sharpened band around edges (0.5–1.0 for fine detail)"
+                hint="Width of sharpened band around edges"
                 disabled={disabled}
                 onChange={(val) => onChange("sharpenRadius", val)}
                 onReset={() => onReset("sharpenRadius")}
@@ -101,7 +102,7 @@ export function TextureSection({
                 step={0.01}
                 neutral={NEUTRAL_TEXTURE_PARAMS.sharpenDetail}
                 formatValue={(v) => `${Math.round(v * 100)}`}
-                hint="Emphasizes micro-edges and fine surface texture"
+                hint="Fine surface texture emphasis"
                 disabled={disabled}
                 onChange={(val) => onChange("sharpenDetail", val)}
                 onReset={() => onReset("sharpenDetail")}
@@ -115,7 +116,7 @@ export function TextureSection({
                 step={0.01}
                 neutral={NEUTRAL_TEXTURE_PARAMS.sharpenMasking}
                 formatValue={(v) => `${Math.round(v * 100)}`}
-                hint="Restricts sharpening to strong edges, keeping skin and skies smooth"
+                hint="Restricts sharpening to strong edges"
                 disabled={disabled}
                 onChange={(val) => onChange("sharpenMasking", val)}
                 onReset={() => onReset("sharpenMasking")}
@@ -124,7 +125,6 @@ export function TextureSection({
           )}
         </div>
 
-        {/* 2. Clarity */}
         <RangeSlider
           label="Clarity"
           value={texture.clarity}
@@ -136,14 +136,13 @@ export function TextureSection({
             const scaled = Math.round(v * 100);
             return `${scaled > 0 ? "+" : ""}${scaled}`;
           }}
-          hint="Adjusts midtone local contrast (+ punchy texture, − dreamy mist diffusion)"
+          hint="Midtone local contrast"
           disabled={disabled}
           onChange={(val) => onChange("clarity", val)}
           onReset={() => onReset("clarity")}
         />
 
-        {/* 3. Vignette (-1 = White, +1 = Black) + Collapsible Midpoint / Feather / Roundness */}
-        <div className="pt-1">
+        <div>
           <RangeSlider
             label="Vignette"
             value={texture.vignetteAmount}
@@ -155,8 +154,7 @@ export function TextureSection({
               if (Math.abs(v) < 0.005) return "0.00";
               return `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
             }}
-            hint="Edge vignette: −1.00 fades edges to white, +1.00 darkens edges to black"
-            caption="← White (−1) · Black (+1) →"
+            hint="Negative values fade edges toward white; positive values darken edges"
             disabled={disabled}
             onChange={(val) => onChange("vignetteAmount", val)}
             onReset={() => onReset("vignetteAmount")}
@@ -165,18 +163,18 @@ export function TextureSection({
           <button
             type="button"
             onClick={() => setShowVignetteOptions((v) => !v)}
-            className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-ink-500 hover:text-ink-300 transition-colors cursor-pointer"
+            className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-ink-400 hover:text-ink-200 transition-colors cursor-pointer"
           >
             {vignetteExpanded ? (
               <ChevronDown className="w-3 h-3" />
             ) : (
               <ChevronRight className="w-3 h-3" />
             )}
-            <span>Midpoint, Feather & Roundness</span>
+            <span>Midpoint, Feather &amp; Roundness</span>
           </button>
 
           {vignetteExpanded && (
-            <div className="ml-2 pl-3 mb-1 border-l border-ink-800/80 space-y-0.5">
+            <div className="ml-1.5 pl-3 mb-1 border-l border-ink-800 space-y-0.5">
               <RangeSlider
                 compact
                 label="Midpoint"
@@ -186,7 +184,7 @@ export function TextureSection({
                 step={0.01}
                 neutral={NEUTRAL_TEXTURE_PARAMS.vignetteMidpoint}
                 formatValue={(v) => `${Math.round(v * 100)}`}
-                hint="How far inward toward the center the vignette reaches"
+                hint="Distance inward toward the center"
                 disabled={disabled}
                 onChange={(val) => onChange("vignetteMidpoint", val)}
                 onReset={() => onReset("vignetteMidpoint")}
@@ -200,7 +198,7 @@ export function TextureSection({
                 step={0.01}
                 neutral={NEUTRAL_TEXTURE_PARAMS.vignetteFeather}
                 formatValue={(v) => `${Math.round(v * 100)}`}
-                hint="Smoothness of transition between center and edges"
+                hint="Transition softness between center and edges"
                 disabled={disabled}
                 onChange={(val) => onChange("vignetteFeather", val)}
                 onReset={() => onReset("vignetteFeather")}
@@ -217,7 +215,7 @@ export function TextureSection({
                   const scaled = Math.round(v * 100);
                   return `${scaled > 0 ? "+" : ""}${scaled}`;
                 }}
-                hint="Shape geometry: −100 rectangular, 0 oval, +100 circular"
+                hint="Vignette shape from rectangular to circular"
                 disabled={disabled}
                 onChange={(val) => onChange("vignetteRoundness", val)}
                 onReset={() => onReset("vignetteRoundness")}

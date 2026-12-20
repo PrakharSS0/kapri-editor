@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
-import logo from '../assets/logo.svg'
+import logo from "../assets/logo.svg";
 
 interface DropZoneProps {
   isLoading: boolean;
@@ -51,13 +51,14 @@ export function DropZone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="flex-1 flex items-center justify-center p-6 sm:p-12 kapri-glow"
+      className="flex-1 flex items-center justify-center p-6 sm:p-12 kapri-stage select-none"
     >
       <div
-        className={`w-full max-w-xl rounded-2xl border-2 border-dashed p-10 sm:p-14 text-center transition-all duration-150 ${isDragging
-          ? "border-accent-400 bg-accent-500/10 scale-[1.01]"
-          : "border-ink-800 bg-ink-950/60 hover:border-accent-500/40"
-          }`}
+        className={`w-full max-w-md p-8 sm:p-10 text-center border transition-colors ${
+          isDragging
+            ? "border-dashed border-white bg-[#141414]"
+            : "border-ink-800 bg-[#101010]"
+        }`}
       >
         <input
           ref={inputRef}
@@ -67,54 +68,43 @@ export function DropZone({
           className="hidden"
         />
 
-        <div className="mx-auto w-16 h-16 mb-5 flex items-center justify-center">
+        <div className="mx-auto w-12 h-12 mb-4 flex items-center justify-center">
           {isLoading || isRestoringSession ? (
-            <Loader2 className="w-8 h-8 text-accent-400 animate-spin" />
+            <Loader2 className="w-6 h-6 text-white animate-spin" />
           ) : (
             <img
               src={logo}
               alt="Kapri logo"
-              width={64}
-              height={64}
-              className="w-16 h-16 rounded-2xl ring-1 ring-accent-500/40 shadow-[0_0_28px_rgba(227,3,252,0.35)] object-cover"
+              width={48}
+              height={48}
+              className="w-12 h-12 border border-ink-700 object-cover"
             />
           )}
         </div>
 
-        <h2 className="text-lg font-semibold text-ink-100 tracking-tight">
+        <h1 className="text-sm font-semibold text-white">
           {isRestoringSession
-            ? "Restoring Local WASM Session..."
+            ? "Restoring saved session..."
             : isLoading
-              ? "Decoding & Building Linear-RGB Buffers..."
-              : "Drop a photo here to begin editing"}
-        </h2>
+              ? "Loading image..."
+              : "Open an image to start editing"}
+        </h1>
 
-        <p className="mt-2 text-sm text-ink-400 max-w-md mx-auto leading-relaxed">
-          Processed locally inside a dedicated WebAssembly Worker powered by{" "}
-          <code className="text-ink-300 font-mono text-xs bg-ink-800/80 px-1.5 py-0.5 rounded">
-            kornia-rs
-          </code>
-          . Supports full-resolution JPEG, PNG, WebP, and AVIF.
+        <p className="mt-1.5 text-xs text-ink-400 leading-relaxed">
+          Drag and drop an image anywhere on this workspace, or browse from your
+          device. Supports JPEG, PNG, WebP, AVIF, BMP, and GIF.
         </p>
 
-        <div className="mt-7 flex items-center justify-center">
+        <div className="mt-5 flex items-center justify-center">
           <button
             type="button"
             disabled={isLoading || isRestoringSession}
             onClick={() => inputRef.current?.click()}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-md shadow-[0_0_18px_rgba(227,3,252,0.35)] transition-colors disabled:opacity-50 cursor-pointer"
+            className="retro-btn-primary inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
-            <Upload className="w-4 h-4 stroke-[2.2]" />
-            <span>Choose Image</span>
+            <Upload className="w-3.5 h-3.5 stroke-[2.2]" />
+            <span>Open Image...</span>
           </button>
-        </div>
-
-        <div className="mt-6 flex items-center justify-center gap-4 text-[11px] text-ink-500 font-medium">
-          <span>100% Client-Side Privacy</span>
-          <span>•</span>
-          <span>32-Bit Linear Float Pipeline</span>
-          <span>•</span>
-          <span>Lossless Full-Res Export</span>
         </div>
       </div>
     </div>

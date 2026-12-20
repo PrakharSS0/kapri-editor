@@ -47,8 +47,6 @@ interface ChannelMeta {
   stroke: string;
   ghostStroke: string;
   histFill: string;
-  pillActiveClass: string;
-  dotClass: string;
   axisHint: string;
 }
 
@@ -56,42 +54,34 @@ const CHANNELS: readonly ChannelMeta[] = [
   {
     id: "rgb",
     label: "RGB",
-    stroke: "#f5f4f7",
-    ghostStroke: "rgba(245, 244, 247, 0.32)",
-    histFill: "rgba(234, 92, 254, 0.14)",
-    pillActiveClass: "bg-ink-800 text-white border-ink-600",
-    dotClass: "bg-accent-400",
-    axisHint: "Shadows · Midtones · Highlights",
+    stroke: "#ffffff",
+    ghostStroke: "rgba(255, 255, 255, 0.30)",
+    histFill: "rgba(255, 255, 255, 0.13)",
+    axisHint: "Master luminance",
   },
   {
     id: "r",
     label: "R",
     stroke: "#f87171",
     ghostStroke: "rgba(248, 113, 113, 0.34)",
-    histFill: "rgba(248, 113, 113, 0.15)",
-    pillActiveClass: "bg-red-500/18 text-red-300 border-red-500/45",
-    dotClass: "bg-red-400",
-    axisHint: "Up +Red · Down +Cyan",
+    histFill: "rgba(248, 113, 113, 0.14)",
+    axisHint: "Red / Cyan",
   },
   {
     id: "g",
     label: "G",
     stroke: "#4ade80",
     ghostStroke: "rgba(74, 222, 128, 0.34)",
-    histFill: "rgba(74, 222, 128, 0.15)",
-    pillActiveClass: "bg-emerald-500/18 text-emerald-300 border-emerald-500/45",
-    dotClass: "bg-emerald-400",
-    axisHint: "Up +Green · Down +Magenta",
+    histFill: "rgba(74, 222, 128, 0.14)",
+    axisHint: "Green / Magenta",
   },
   {
     id: "b",
     label: "B",
     stroke: "#60a5fa",
     ghostStroke: "rgba(96, 165, 250, 0.38)",
-    histFill: "rgba(96, 165, 250, 0.16)",
-    pillActiveClass: "bg-blue-500/18 text-blue-300 border-blue-500/45",
-    dotClass: "bg-blue-400",
-    axisHint: "Up +Blue · Down +Yellow",
+    histFill: "rgba(96, 165, 250, 0.15)",
+    axisHint: "Blue / Yellow",
   },
 ];
 
@@ -99,10 +89,6 @@ function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
 
-/**
- * Build a smooth 64-bin SVG area path from a 256-bin histogram, using a 98th-percentile
- * reference ceiling so extreme clipping spikes at 0 or 255 never flatten midtone detail.
- */
 function buildHistogramAreaPath(bins256: Uint32Array): string {
   const numBuckets = 64;
   const bucketSums = new Float64Array(numBuckets);
@@ -258,7 +244,6 @@ export function CurvesPanel({
 
     if (activePoints.length >= MAX_CURVE_POINTS) return;
 
-    // Insert a new point on click and immediately begin dragging it
     let insertIdx = activePoints.findIndex((p) => p.x > pt.x);
     if (insertIdx === -1) insertIdx = activePoints.length;
 
@@ -333,7 +318,6 @@ export function CurvesPanel({
     }
   };
 
-  // Live Eyedropper sample marker on the active curve
   const sampledMarker = useMemo(() => {
     if (!eyedropperTone) return null;
     const x = getToneForChannel(eyedropperTone, activeChannel);
@@ -345,28 +329,24 @@ export function CurvesPanel({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Top Section Strip */}
-      <div className="h-10 px-4 border-b border-ink-800/70 flex items-center justify-between shrink-0">
-        <span className="text-[11px] font-medium text-ink-400">
-          Perceptual sRGB Tone Curves
-        </span>
+      <div className="h-9 px-3.5 border-b border-ink-800 flex items-center justify-between shrink-0">
+        <span className="text-xs font-medium text-ink-300">Tone Curves</span>
         <button
           type="button"
           disabled={disabled || !hasEdits}
           onClick={onResetAllCurves}
-          className="text-[11px] font-medium text-ink-400 hover:text-accent-400 transition-colors disabled:opacity-40 cursor-pointer"
+          className="retro-btn px-2 py-0.5 text-[11px] font-medium cursor-pointer disabled:opacity-35"
         >
-          Reset Curves
+          Reset
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {/* Compact Channel Pills + Eyedropper + Per-Channel Reset */}
+      <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div
             role="tablist"
             aria-label="Curve color channels"
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-ink-900/90 border border-ink-800/80"
+            className="inline-flex items-center gap-1"
           >
             {CHANNELS.map((ch) => {
               const isActive = activeChannel === ch.id;
@@ -382,16 +362,16 @@ export function CurvesPanel({
                     setSelectedIndex(null);
                     onSelectChannel(ch.id);
                   }}
-                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer disabled:opacity-40 ${
-                    isActive
-                      ? ch.pillActiveClass
-                      : "border-transparent text-ink-400 hover:text-ink-200"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 ${
+                    isActive ? "retro-btn-active font-semibold" : "retro-btn"
                   }`}
                 >
                   <span>{ch.label}</span>
                   {isEdited && (
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${ch.dotClass}`}
+                      className={`w-1.5 h-1.5 ${
+                        isActive ? "bg-black" : "bg-white"
+                      }`}
                     />
                   )}
                 </button>
@@ -407,13 +387,11 @@ export function CurvesPanel({
               title={
                 isEyedropperActive
                   ? "Exit canvas tone sampler (Esc)"
-                  : "Sample & drag tones directly on canvas"
+                  : "Sample and drag tones directly on canvas"
               }
               onClick={() => onToggleEyedropper(!isEyedropperActive)}
-              className={`p-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 ${
-                isEyedropperActive
-                  ? "bg-accent-500/20 border-accent-500/55 text-accent-300 shadow-[0_0_10px_rgba(227,3,252,0.25)]"
-                  : "bg-ink-900/80 border-ink-800 text-ink-400 hover:text-ink-100 hover:border-ink-700"
+              className={`p-1.5 cursor-pointer disabled:opacity-40 ${
+                isEyedropperActive ? "retro-btn-active" : "retro-btn"
               }`}
             >
               <Pipette className="w-3.5 h-3.5" />
@@ -427,15 +405,14 @@ export function CurvesPanel({
                 setSelectedIndex(null);
                 onResetChannel(activeChannel);
               }}
-              className="p-1.5 rounded-lg border bg-ink-900/80 border-ink-800 text-ink-400 hover:text-ink-100 hover:border-ink-700 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+              className="retro-btn p-1.5 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Interactive 256x256 Curve Graph with Subtle Kornia Histogram Backdrop */}
-        <div className="relative rounded-xl bg-ink-900/65 border border-ink-800/90 overflow-hidden shadow-inner">
+        <div className="relative retro-well overflow-hidden">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${BOX_SIZE} ${BOX_SIZE}`}
@@ -452,7 +429,6 @@ export function CurvesPanel({
               disabled ? "opacity-50 cursor-not-allowed" : "cursor-crosshair"
             }`}
           >
-            {/* Subtle Pre-Curve Histogram Backdrop */}
             {histogramPath && (
               <path
                 d={histogramPath}
@@ -461,7 +437,6 @@ export function CurvesPanel({
               />
             )}
 
-            {/* 4x4 Quarter-Tone Hairline Grid */}
             {[64, 128, 192].map((pos) => (
               <g key={pos} className="pointer-events-none">
                 <line
@@ -469,7 +444,7 @@ export function CurvesPanel({
                   y1={0}
                   x2={pos}
                   y2={BOX_SIZE}
-                  stroke="rgba(255,255,255,0.06)"
+                  stroke="rgba(255,255,255,0.08)"
                   strokeWidth="1"
                 />
                 <line
@@ -477,48 +452,42 @@ export function CurvesPanel({
                   y1={pos}
                   x2={BOX_SIZE}
                   y2={pos}
-                  stroke="rgba(255,255,255,0.06)"
+                  stroke="rgba(255,255,255,0.08)"
                   strokeWidth="1"
                 />
               </g>
             ))}
 
-            {/* 45-Degree Neutral Baseline Diagonal */}
             <line
               x1={0}
               y1={BOX_SIZE}
               x2={BOX_SIZE}
               y2={0}
-              stroke="rgba(255,255,255,0.16)"
+              stroke="rgba(255,255,255,0.20)"
               strokeWidth="1"
               strokeDasharray="3 3"
               className="pointer-events-none"
             />
 
-            {/* Faint Ghost Overlays of Other Edited Channels */}
             {ghostCurves.map((ghost) => (
               <path
                 key={ghost.id}
                 d={ghost.d}
                 fill="none"
                 stroke={ghost.stroke}
-                strokeWidth="1.35"
-                strokeLinecap="round"
+                strokeWidth="1.25"
                 className="pointer-events-none"
               />
             ))}
 
-            {/* Active Channel Monotone Cubic Hermite Curve */}
             <path
               d={activeCurvePath}
               fill="none"
               stroke={channelMeta.stroke}
-              strokeWidth="2.2"
-              strokeLinecap="round"
+              strokeWidth="2"
               className="pointer-events-none"
             />
 
-            {/* Live Canvas Eyedropper Tracking Ring */}
             {sampledMarker && (
               <g className="pointer-events-none">
                 <line
@@ -526,35 +495,37 @@ export function CurvesPanel({
                   y1={0}
                   x2={sampledMarker.x * BOX_SIZE}
                   y2={BOX_SIZE}
-                  stroke="rgba(234, 92, 254, 0.28)"
+                  stroke="rgba(255, 255, 255, 0.35)"
                   strokeWidth="1"
                   strokeDasharray="2 2"
                 />
-                <circle
-                  cx={sampledMarker.x * BOX_SIZE}
-                  cy={(1 - sampledMarker.y) * BOX_SIZE}
-                  r="6.5"
+                <rect
+                  x={sampledMarker.x * BOX_SIZE - 5}
+                  y={(1 - sampledMarker.y) * BOX_SIZE - 5}
+                  width="10"
+                  height="10"
                   fill="none"
-                  stroke="#ea5cfe"
-                  strokeWidth="2"
+                  stroke="#ffffff"
+                  strokeWidth="1.75"
                 />
               </g>
             )}
 
-            {/* Control Points */}
             {activePoints.map((pt, idx) => {
               const cx = pt.x * BOX_SIZE;
               const cy = (1 - pt.y) * BOX_SIZE;
               const isSelected = selectedIndex === idx;
+              const sz = isSelected ? 8.5 : 7;
               return (
-                <circle
+                <rect
                   key={idx}
-                  cx={cx}
-                  cy={cy}
-                  r={isSelected ? 5.5 : 4.25}
-                  fill={isSelected ? channelMeta.stroke : "#08080a"}
+                  x={cx - sz / 2}
+                  y={cy - sz / 2}
+                  width={sz}
+                  height={sz}
+                  fill={isSelected ? channelMeta.stroke : "#080808"}
                   stroke={channelMeta.stroke}
-                  strokeWidth="2"
+                  strokeWidth="1.75"
                   className="pointer-events-none"
                 />
               );
@@ -562,36 +533,33 @@ export function CurvesPanel({
           </svg>
         </div>
 
-        {/* Single-Line Live Readout / Channel Opponent Hint */}
-        <div className="flex items-center justify-between text-[11px] text-ink-400 px-0.5">
+        <div className="flex items-center justify-between text-[11px] text-ink-400">
           <span className="truncate">{channelMeta.axisHint}</span>
           {activeReadout ? (
-            <span className="font-mono text-ink-200 tabular-nums shrink-0">
-              In {Math.round(activeReadout.x * 255)} → Out{" "}
+            <span className="font-mono tabular-nums text-ink-100 shrink-0">
+              In {Math.round(activeReadout.x * 255)} / Out{" "}
               {Math.round(activeReadout.y * 255)}
             </span>
           ) : (
-            <span className="font-mono text-ink-500 tabular-nums shrink-0">
+            <span className="font-mono tabular-nums text-ink-400 shrink-0">
               {activePoints.length} pts
             </span>
           )}
         </div>
 
-        {/* Eyedropper Active Banner (shown only while Eyedropper mode is toggled on) */}
         {isEyedropperActive && (
-          <div className="px-2.5 py-2 rounded-xl bg-accent-500/10 border border-accent-500/35 text-[11px] text-accent-200 flex items-center justify-between gap-2">
-            <span>Click or drag up/down on image to shape tone</span>
-            <kbd className="px-1.5 py-0.5 rounded bg-ink-950/80 border border-accent-500/40 font-mono text-[10px] text-accent-300 shrink-0">
+          <div className="retro-card px-2.5 py-2 text-[11px] text-ink-200 flex items-center justify-between gap-2">
+            <span>Click or drag vertically on the image</span>
+            <kbd className="retro-well px-1.5 py-0.5 font-mono text-[10px] shrink-0">
               Esc
             </kbd>
           </div>
         )}
 
-        {/* Clean 4-Preset Row */}
-        <div>
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+        <div className="pt-3 border-t border-ink-800">
+          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-400">
             Presets
-          </div>
+          </h3>
           <div className="grid grid-cols-4 gap-1.5">
             {CURVE_PRESETS.map((preset) => {
               const isSelected = activePreset === preset.id;
@@ -605,10 +573,8 @@ export function CurvesPanel({
                     setSelectedIndex(null);
                     onApplyPreset(preset.id);
                   }}
-                  className={`py-1.5 px-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer truncate disabled:opacity-40 ${
-                    isSelected
-                      ? "bg-accent-500/15 border-accent-500/45 text-accent-300"
-                      : "bg-ink-900/60 border-ink-800/85 text-ink-300 hover:text-ink-100 hover:border-ink-700"
+                  className={`py-1.5 px-1.5 text-[11px] font-medium cursor-pointer truncate disabled:opacity-40 ${
+                    isSelected ? "retro-btn-active font-semibold" : "retro-btn"
                   }`}
                 >
                   {preset.label}

@@ -1,15 +1,11 @@
-import { useRef } from "react";
-import logo from '../assets/logo.svg'
-import {
-  Download,
-  Eye,
-  FolderOpen,
-  HardDrive,
-  RotateCcw,
-  X,
-  Zap,
-} from "lucide-react";
-import type { ImageMetadata } from "../types/editor";
+import { useEffect, useRef, useState } from "react";
+import logo from "../assets/logo.svg";
+import { Check, Download, Eye, HardDrive, Zap } from "lucide-react";
+import type { CropToolMode } from "../types/crop";
+import type { ExportFormat, ImageMetadata, InspectorTab } from "../types/editor";
+import type { HelpSection } from "./HelpDialog";
+
+type TopMenuId = "file" | "view" | "tools" | "export" | "help";
 
 interface TopBarProps {
   metadata: ImageMetadata | null;
@@ -23,12 +19,53 @@ interface TopBarProps {
   isAddingLayer: boolean;
   isExporting: boolean;
   isSessionSaved: boolean;
+  activeTab: InspectorTab;
+  cropTool: CropToolMode;
+  isCurvesEyedropperActive: boolean;
+  isInverted: boolean;
+  zoomScale: number | "fit";
+  showLayersPanel: boolean;
+  showInspectorPanel: boolean;
   onSelectFile: (file: File) => void;
+  onAddOverlayImage: (file: File) => void;
   onSetComparing: (comparing: boolean) => void;
   onResetAll: () => void;
   onCloseDocument: () => void;
   onOpenExport: () => void;
+  onQuickExport: (format: ExportFormat) => void;
+  onSelectTab: (tab: InspectorTab) => void;
+  onSelectCropTool: (tool: CropToolMode) => void;
+  onToggleCurvesEyedropper: (active: boolean) => void;
+  onToggleInvert: () => void;
+  onSetZoomScale: (zoom: number | "fit") => void;
+  onStepZoom: (delta: number) => void;
+  onToggleLayersPanel: () => void;
+  onToggleInspectorPanel: () => void;
+  onOpenHelp: (section: HelpSection) => void;
 }
+
+interface MenuActionItem {
+  kind: "item";
+  label: string;
+  shortcut?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+interface MenuDividerItem {
+  kind: "divider";
+}
+
+type MenuEntry = MenuActionItem | MenuDividerItem;
+
+const MENU_TABS: { id: TopMenuId; label: string }[] = [
+  { id: "file", label: "File" },
+  { id: "view", label: "View" },
+  { id: "tools", label: "Tools" },
+  { id: "export", label: "Export" },
+  { id: "help", label: "Help" },
+];
 
 export function TopBar({
   metadata,
@@ -42,13 +79,63 @@ export function TopBar({
   isAddingLayer,
   isExporting,
   isSessionSaved,
+  activeTab,
+  cropTool,
+  isCurvesEyedropperActive,
+  isInverted,
+  zoomScale,
+  showLayersPanel,
+  showInspectorPanel,
   onSelectFile,
+  onAddOverlayImage,
   onSetComparing,
   onResetAll,
   onCloseDocument,
   onOpenExport,
+  onQuickExport,
+  onSelectTab,
+  onSelectCropTool,
+  onToggleCurvesEyedropper,
+  onToggleInvert,
+  onSetZoomScale,
+  onStepZoom,
+  onToggleLayersPanel,
+  onToggleInspectorPanel,
+  onOpenHelp,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const overlayInputRef = useRef<HTMLInputElement | null>(null);
+  const menuBarRef = useRef<HTMLDivElement | null>(null);
+
+  const [openMenu, setOpenMenu] = useState<TopMenuId | null>(null);
+
+  const isBusy = isLoadingImage || isAddingLayer || isExporting;
+  const hasDoc = Boolean(metadata);
+  const canExport = hasDoc && hasVisibleLayers && !isBusy;
+
+  useEffect(() => {
+    if (!openMenu) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && menuBarRef.current?.contains(target)) return;
+      setOpenMenu(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpenMenu(null);
+      }
+    };
+
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenu]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -58,92 +145,390 @@ export function TopBar({
     e.target.value = "";
   };
 
+  const handleOverlayChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onAddOverlayImage(file);
+    }
+    e.target.value = "";
+  };
+
   const megapixels = metadata
     ? ((metadata.fullWidth * metadata.fullHeight) / 1_000_000).toFixed(1)
     : null;
 
+  const activateTool = (tab: InspectorTab) => {
+    if (!showInspectorPanel) {
+      onToggleInspectorPanel();
+    }
+    onSelectTab(tab);
+  };
+
+  const buildMenuEntries = (menuId: TopMenuId): MenuEntry[] => {
+    switch (menuId) {
+      case "file":
+        return [
+          {
+            kind: "item",
+            label: hasDoc ? "Open New Image..." : "Open Image...",
+            disabled: isBusy,
+            onSelect: () => fileInputRef.current?.click(),
+          },
+          {
+            kind: "item",
+            label: "Add Overlay Layer...",
+            disabled: !hasDoc || isBusy,
+            onSelect: () => overlayInputRef.current?.click(),
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Reset Active Layer",
+            disabled: !hasDoc || !hasResettableLayerState || isExporting,
+            onSelect: onResetAll,
+          },
+          {
+            kind: "item",
+            label: "Close Project",
+            disabled: !hasDoc || isBusy,
+            onSelect: onCloseDocument,
+          },
+        ];
+
+      case "view":
+        return [
+          {
+            kind: "item",
+            label: "Zoom In",
+            shortcut: "+25%",
+            disabled: !hasDoc,
+            onSelect: () => onStepZoom(0.25),
+          },
+          {
+            kind: "item",
+            label: "Zoom Out",
+            shortcut: "-25%",
+            disabled: !hasDoc,
+            onSelect: () => onStepZoom(-0.25),
+          },
+          {
+            kind: "item",
+            label: "Fit to Window",
+            shortcut: "FIT",
+            checked: hasDoc && zoomScale === "fit",
+            disabled: !hasDoc,
+            onSelect: () => onSetZoomScale("fit"),
+          },
+          {
+            kind: "item",
+            label: "Actual Pixels (100%)",
+            shortcut: "1:1",
+            checked: hasDoc && zoomScale === 1,
+            disabled: !hasDoc,
+            onSelect: () => onSetZoomScale(1),
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Compare Original",
+            shortcut: "Hold \\",
+            checked: hasDoc && isComparingOriginal,
+            disabled: !hasDoc || !hasEdits,
+            onSelect: () => onSetComparing(!isComparingOriginal),
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Layers Panel",
+            checked: hasDoc && showLayersPanel,
+            disabled: !hasDoc,
+            onSelect: onToggleLayersPanel,
+          },
+          {
+            kind: "item",
+            label: "Inspector Panel",
+            checked: hasDoc && showInspectorPanel,
+            disabled: !hasDoc,
+            onSelect: onToggleInspectorPanel,
+          },
+        ];
+
+      case "tools":
+        return [
+          {
+            kind: "item",
+            label: "Adjustments",
+            checked: hasDoc && activeTab === "adjustments",
+            disabled: !hasDoc,
+            onSelect: () => activateTool("adjustments"),
+          },
+          {
+            kind: "item",
+            label: "Tone Curves",
+            checked: hasDoc && activeTab === "curves",
+            disabled: !hasDoc,
+            onSelect: () => activateTool("curves"),
+          },
+          {
+            kind: "item",
+            label: "Curves Canvas Eyedropper",
+            checked:
+              hasDoc && activeTab === "curves" && isCurvesEyedropperActive,
+            disabled: !hasDoc || isBusy,
+            onSelect: () => {
+              const nextActive = !(
+                activeTab === "curves" && isCurvesEyedropperActive
+              );
+              activateTool("curves");
+              onToggleCurvesEyedropper(nextActive);
+            },
+          },
+          {
+            kind: "item",
+            label: "Effects (Dither & Halftone)",
+            checked: hasDoc && activeTab === "effects",
+            disabled: !hasDoc,
+            onSelect: () => activateTool("effects"),
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Box Crop & Transform",
+            checked: hasDoc && activeTab === "crop" && cropTool === "box",
+            disabled: !hasDoc,
+            onSelect: () => {
+              activateTool("crop");
+              onSelectCropTool("box");
+            },
+          },
+          {
+            kind: "item",
+            label: "Free Crop (Pen Tool)",
+            checked: hasDoc && activeTab === "crop" && cropTool === "pen",
+            disabled: !hasDoc,
+            onSelect: () => {
+              activateTool("crop");
+              onSelectCropTool("pen");
+            },
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Invert Layer Colors",
+            checked: hasDoc && isInverted,
+            disabled: !hasDoc || isBusy,
+            onSelect: onToggleInvert,
+          },
+        ];
+
+      case "export":
+        return [
+          {
+            kind: "item",
+            label: "Export Settings...",
+            disabled: !canExport,
+            onSelect: onOpenExport,
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Quick Export PNG",
+            disabled: !canExport,
+            onSelect: () => onQuickExport("image/png"),
+          },
+          {
+            kind: "item",
+            label: "Quick Export JPEG",
+            disabled: !canExport,
+            onSelect: () => onQuickExport("image/jpeg"),
+          },
+          {
+            kind: "item",
+            label: "Quick Export WebP",
+            disabled: !canExport,
+            onSelect: () => onQuickExport("image/webp"),
+          },
+        ];
+
+      case "help":
+        return [
+          {
+            kind: "item",
+            label: "Keyboard Shortcuts...",
+            onSelect: () => onOpenHelp("shortcuts"),
+          },
+          {
+            kind: "item",
+            label: "About Kapri Editor...",
+            onSelect: () => onOpenHelp("about"),
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "GitHub Repository",
+            onSelect: () => {
+              window.open(
+                "https://github.com/PrakharSS0/kapri-editor",
+                "_blank",
+                "noopener,noreferrer"
+              );
+            },
+          },
+        ];
+    }
+  };
+
   return (
-    <header className="relative h-14 shrink-0 border-b border-ink-800/80 bg-black px-4 flex items-center justify-between gap-4 select-none">
-      <div className="pointer-events-none absolute inset-x-0 -bottom-px h-px bg-linear-to-r from-transparent via-accent-500/50 to-transparent" />
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2.5">
+    <header className="relative z-40 h-11 shrink-0 border-b border-ink-800 bg-[#0f0f0f] px-3 flex items-center justify-between gap-3 select-none">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+      <input
+        ref={overlayInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif"
+        onChange={handleOverlayChange}
+        className="hidden"
+      />
+
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 pr-2.5 border-r border-ink-800 shrink-0">
           <img
             src={logo}
             alt="Kapri logo"
-            width={32}
-            height={32}
-            className="w-8 h-8 rounded-lg ring-1 ring-accent-500/40 shadow-[0_0_16px_rgba(227,3,252,0.35)] object-cover"
+            width={22}
+            height={22}
+            className="w-5.5 h-5.5 border border-ink-600 object-cover"
           />
-          <div className="flex flex-col">
-            <span className="text-sm font-semibold tracking-tight text-white leading-none">
-              Kapri Editor
-            </span>
-            <span className="text-[10px] font-medium text-ink-500 tracking-wide uppercase mt-0.5">
-              kornia-rs · WASM
-            </span>
-          </div>
+          <span className="text-xs font-semibold tracking-tight text-white">
+            Kapri
+          </span>
         </div>
 
-        {metadata && (
-          <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-ink-800 min-w-0">
-            <span
-              className="text-xs font-medium text-ink-300 truncate max-w-50"
-              title={metadata.fileName}
-            >
-              {metadata.fileName}
-            </span>
-            <span className="px-2 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[11px] font-mono text-ink-400 shrink-0">
-              {metadata.fullWidth} × {metadata.fullHeight} ({megapixels} MP)
-            </span>
-            {layerCount > 1 && (
-              <span className="px-2 py-0.5 rounded-md bg-accent-500/12 border border-accent-500/30 text-[11px] font-mono text-accent-300 shrink-0">
-                {layerCount} layers
-              </span>
-            )}
-            {lastRenderMs !== null && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-950/40 border border-accent-800/50 text-[11px] font-mono text-accent-300 shrink-0"
-                title="WASM Linear-RGB kernel execution time in Web Worker"
-              >
-                <Zap className="w-3 h-3" />
-                {lastRenderMs.toFixed(1)} ms
-              </span>
-            )}
-            {isSessionSaved && (
-              <span
-                className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[11px] font-medium text-ink-300 shrink-0"
-                title="Image buffers and edits are persisted locally via WebAssembly binary containers"
-              >
-                <HardDrive className="w-3 h-3 text-accent-400" />
-                Saved locally
-              </span>
-            )}
-          </div>
-        )}
+        <nav
+          ref={menuBarRef}
+          aria-label="Main menu bar"
+          className="flex items-center gap-1"
+        >
+          {MENU_TABS.map((tab) => {
+            const isOpen = openMenu === tab.id;
+            const entries = isOpen ? buildMenuEntries(tab.id) : [];
+
+            return (
+              <div key={tab.id} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={isOpen}
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === tab.id ? null : tab.id))
+                  }
+                  onMouseEnter={() => {
+                    if (openMenu !== null && openMenu !== tab.id) {
+                      setOpenMenu(tab.id);
+                    }
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                    isOpen ? "retro-btn-active" : "retro-btn"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+
+                {isOpen && (
+                  <div
+                    role="menu"
+                    aria-label={`${tab.label} menu`}
+                    className="absolute left-0 top-full mt-1 w-58 retro-window py-1 z-50"
+                  >
+                    {entries.map((entry, idx) => {
+                      if (entry.kind === "divider") {
+                        return (
+                          <div
+                            key={`div-${idx}`}
+                            className="my-1 border-t border-ink-800"
+                          />
+                        );
+                      }
+
+                      return (
+                        <button
+                          key={entry.label}
+                          type="button"
+                          role="menuitem"
+                          disabled={entry.disabled}
+                          onClick={() => {
+                            setOpenMenu(null);
+                            entry.onSelect();
+                          }}
+                          className="w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-3 text-ink-100 hover:bg-white hover:text-black disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-ink-100 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0">
+                              {entry.checked && (
+                                <Check className="w-3.5 h-3.5 stroke-[2.2]" />
+                              )}
+                            </span>
+                            <span className="truncate">{entry.label}</span>
+                          </span>
+                          {entry.shortcut && (
+                            <span className="font-mono text-[10px] opacity-65 shrink-0">
+                              {entry.shortcut}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </nav>
       </div>
 
-      {/* Actions */}
-      <div className="flex items-center gap-2 shrink-0">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif"
-          onChange={handleFileChange}
-          className="hidden"
-        />
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={isLoadingImage || isAddingLayer || isExporting}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-ink-800 text-ink-200 border border-ink-800 transition-colors disabled:opacity-50 cursor-pointer"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-ink-400" />
-          <span>{metadata ? "Open New" : "Open Photo"}</span>
-        </button>
-
-        {metadata && (
+      <div className="flex items-center gap-2 min-w-0">
+        {metadata ? (
           <>
+            <div className="hidden lg:flex items-center gap-2 min-w-0 text-[11px] text-ink-400">
+              <span
+                className="text-ink-200 truncate max-w-44"
+                title={metadata.fileName}
+              >
+                {metadata.fileName}
+              </span>
+              <span className="font-mono tabular-nums text-ink-400 shrink-0">
+                {metadata.fullWidth}×{metadata.fullHeight} ({megapixels} MP)
+              </span>
+              {layerCount > 1 && (
+                <span className="retro-well px-1.5 py-0.5 font-mono tabular-nums text-ink-200 shrink-0">
+                  {layerCount} layers
+                </span>
+              )}
+              {lastRenderMs !== null && (
+                <span
+                  className="retro-well inline-flex items-center gap-1 px-1.5 py-0.5 font-mono tabular-nums text-ink-300 shrink-0"
+                  title="WASM worker render time"
+                >
+                  <Zap className="w-3 h-3" />
+                  {lastRenderMs.toFixed(1)} ms
+                </span>
+              )}
+              {isSessionSaved && (
+                <span
+                  className="hidden xl:inline-flex items-center gap-1 text-ink-400 shrink-0"
+                  title="Session saved locally in browser storage"
+                >
+                  <HardDrive className="w-3 h-3" />
+                  <span>Saved</span>
+                </span>
+              )}
+            </div>
+
             <button
               type="button"
               onPointerDown={() => onSetComparing(true)}
@@ -151,53 +536,35 @@ export function TopBar({
               onPointerLeave={() => onSetComparing(false)}
               onPointerCancel={() => onSetComparing(false)}
               disabled={!hasEdits}
-              title="Press and hold (or hold Backslash \) to compare original image"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${isComparingOriginal
-                ? "bg-accent-500/20 border-accent-500/50 text-accent-300"
-                : "bg-ink-900 hover:bg-ink-800 border-ink-800 text-ink-300"
-                }`}
+              title="Press and hold (or hold Backslash \) to compare original"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 ${
+                isComparingOriginal ? "retro-btn-active" : "retro-btn"
+              }`}
             >
               <Eye className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Compare</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onResetAll}
-              disabled={!hasResettableLayerState || isExporting}
-              title="Reset selected layer adjustments & position"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-ink-800 text-ink-300 border border-ink-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Reset</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onCloseDocument}
-              disabled={isLoadingImage || isAddingLayer || isExporting}
-              title="Close active project and clear locally saved session"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ink-900 hover:bg-red-950/60 text-ink-300 hover:text-red-200 border border-ink-800 hover:border-red-800/60 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Close</span>
+              <span>Compare</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenExport}
-              disabled={isExporting || isLoadingImage || isAddingLayer || !hasVisibleLayers}
-              title={
-                hasVisibleLayers
-                  ? "Export full-resolution composite"
-                  : "Enable at least one visible layer to export"
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              disabled={!canExport}
+              title="Export full-resolution composite"
+              className="retro-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
             >
-              <Download className="w-3.5 h-3.5 stroke-[2.3]" />
-              <span>Export Full-Res</span>
+              <Download className="w-3.5 h-3.5 stroke-[2.2]" />
+              <span>Export</span>
             </button>
           </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isBusy}
+            className="retro-btn-primary px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40"
+          >
+            Open Image
+          </button>
         )}
       </div>
     </header>

@@ -3,10 +3,12 @@ import { AlertCircle, X } from "lucide-react";
 import { CanvasViewport } from "./components/CanvasViewport";
 import { DropZone } from "./components/DropZone";
 import { ExportDialog } from "./components/ExportDialog";
+import { HelpDialog, type HelpSection } from "./components/HelpDialog";
 import { InspectorSidebar } from "./components/InspectorSidebar";
 import { LayersSidebar } from "./components/LayersSidebar";
 import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
+import type { ExportFormat } from "./types/editor";
 
 export function App() {
   const {
@@ -95,8 +97,33 @@ export function App() {
   } = usePhotoEditor();
 
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [helpSection, setHelpSection] = useState<HelpSection | null>(null);
+  const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
+  const [showLayersPanel, setShowLayersPanel] = useState(true);
+  const [showInspectorPanel, setShowInspectorPanel] = useState(true);
 
-  // Keyboard shortcut: hold Backslash (`\`) to toggle instant Before/After preview
+  useEffect(() => {
+    setZoomScale("fit");
+  }, [documentInfo?.id]);
+
+  const stepZoom = (delta: number) => {
+    setZoomScale((prev) => {
+      const current = prev === "fit" ? 1 : prev;
+      return Math.min(3, Math.max(0.25, Number((current + delta).toFixed(2))));
+    });
+  };
+
+  const handleQuickExport = (format: ExportFormat) => {
+    if (!documentInfo || !hasVisibleLayers || isExporting) return;
+    void exportFullResolution({
+      format,
+      quality: 0.92,
+      fileName: defaultExportBaseName,
+    }).catch(() => {
+      // Error banner is populated by usePhotoEditor
+    });
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -131,7 +158,6 @@ export function App() {
     };
   }, [documentInfo, hasEdits, setIsComparingOriginal]);
 
-  // Keyboard shortcut: Escape exits Curves Eyedropper sampler mode
   useEffect(() => {
     if (!isCurvesEyedropperActive) return;
     const handleEsc = (e: KeyboardEvent) => {
@@ -144,7 +170,6 @@ export function App() {
     return () => window.removeEventListener("keydown", handleEsc);
   }, [isCurvesEyedropperActive, setIsCurvesEyedropperActive]);
 
-  // Keyboard shortcut: Backspace deletes the selected OVERLAY layer (never the base image)
   useEffect(() => {
     const handleDeleteKey = (e: KeyboardEvent) => {
       if (e.key !== "Backspace" || e.repeat) return;
@@ -161,7 +186,13 @@ export function App() {
         return;
       }
 
-      if (isLoadingImage || isAddingLayer || isExporting || isExportDialogOpen) {
+      if (
+        isLoadingImage ||
+        isAddingLayer ||
+        isExporting ||
+        isExportDialogOpen ||
+        helpSection !== null
+      ) {
         return;
       }
       if (!selectedLayerId || !selectedLayer || selectedLayer.isBackground) {
@@ -184,6 +215,7 @@ export function App() {
     isAddingLayer,
     isExporting,
     isExportDialogOpen,
+    helpSection,
   ]);
 
   return (
@@ -200,17 +232,35 @@ export function App() {
         isAddingLayer={isAddingLayer}
         isExporting={isExporting}
         isSessionSaved={isSessionSaved}
+        activeTab={activeTab}
+        cropTool={cropTool}
+        isCurvesEyedropperActive={isCurvesEyedropperActive}
+        isInverted={params.invert}
+        zoomScale={zoomScale}
+        showLayersPanel={showLayersPanel}
+        showInspectorPanel={showInspectorPanel}
         onSelectFile={uploadImage}
+        onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
         onCloseDocument={closeDocument}
         onOpenExport={() => setIsExportDialogOpen(true)}
+        onQuickExport={handleQuickExport}
+        onSelectTab={setActiveTab}
+        onSelectCropTool={selectCropTool}
+        onToggleCurvesEyedropper={setIsCurvesEyedropperActive}
+        onToggleInvert={() => updateParam("invert", !params.invert)}
+        onSetZoomScale={setZoomScale}
+        onStepZoom={stepZoom}
+        onToggleLayersPanel={() => setShowLayersPanel((v) => !v)}
+        onToggleInspectorPanel={() => setShowInspectorPanel((v) => !v)}
+        onOpenHelp={(sec) => setHelpSection(sec)}
       />
 
       {errorMessage && (
         <div
           role="alert"
-          className="px-4 py-2.5 bg-red-950/90 border-b border-red-800/70 text-red-200 text-xs flex items-center justify-between gap-3 shrink-0"
+          className="px-3.5 py-2 bg-red-950/90 border-b border-red-900/70 text-red-200 text-xs flex items-center justify-between gap-3 shrink-0"
         >
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
@@ -220,7 +270,7 @@ export function App() {
             type="button"
             onClick={dismissError}
             aria-label="Dismiss error"
-            className="p-1 rounded hover:bg-red-900/60 text-red-300 cursor-pointer"
+            className="p-1 rounded-xs hover:bg-red-900/60 text-red-300 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -229,24 +279,26 @@ export function App() {
 
       {documentInfo && selectedLayer && selectedLayerCroppedDimensions ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          <LayersSidebar
-            documentInfo={documentInfo}
-            layers={layers}
-            selectedLayerId={selectedLayerId}
-            previewBlendMode={previewBlendMode}
-            disabled={isLoadingImage || isExporting}
-            isAddingLayer={isAddingLayer}
-            onAddOverlayImage={addOverlayImage}
-            onSelectLayer={selectLayer}
-            onToggleVisibility={toggleLayerVisibility}
-            onMoveLayerUp={moveLayerUp}
-            onMoveLayerDown={moveLayerDown}
-            onRemoveLayer={removeLayer}
-            onResetLayerPlacement={resetLayerPlacement}
-            onUpdateLayerOpacity={updateLayerOpacity}
-            onUpdateLayerBlendMode={updateLayerBlendMode}
-            onPreviewLayerBlendMode={setLayerBlendModePreview}
-          />
+          {showLayersPanel && (
+            <LayersSidebar
+              documentInfo={documentInfo}
+              layers={layers}
+              selectedLayerId={selectedLayerId}
+              previewBlendMode={previewBlendMode}
+              disabled={isLoadingImage || isExporting}
+              isAddingLayer={isAddingLayer}
+              onAddOverlayImage={addOverlayImage}
+              onSelectLayer={selectLayer}
+              onToggleVisibility={toggleLayerVisibility}
+              onMoveLayerUp={moveLayerUp}
+              onMoveLayerDown={moveLayerDown}
+              onRemoveLayer={removeLayer}
+              onResetLayerPlacement={resetLayerPlacement}
+              onUpdateLayerOpacity={updateLayerOpacity}
+              onUpdateLayerBlendMode={updateLayerBlendMode}
+              onPreviewLayerBlendMode={setLayerBlendModePreview}
+            />
+          )}
           <CanvasViewport
             documentInfo={documentInfo}
             layers={layers}
@@ -265,6 +317,9 @@ export function App() {
             isComparingOriginal={isComparingOriginal}
             isLoadingImage={isLoadingImage}
             isAddingLayer={isAddingLayer}
+            zoomScale={zoomScale}
+            onSetZoomScale={setZoomScale}
+            onStepZoom={stepZoom}
             onSelectLayer={selectLayer}
             onUpdateLayerPlacement={updateLayerPlacement}
             onChangeCropBox={updateCropBox}
@@ -273,54 +328,56 @@ export function App() {
             onChangeCurveChannelPoints={updateCurveChannelPoints}
             onDropOverlayFile={addOverlayImage}
           />
-          <InspectorSidebar
-            selectedLayerName={selectedLayer.name}
-            selectedLayerIsBackground={selectedLayer.isBackground}
-            selectedLayerVisible={selectedLayer.visible}
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            params={params}
-            curvesParams={curvesParams}
-            curvesHistogram={curvesHistogram}
-            activeCurveChannel={activeCurveChannel}
-            isCurvesEyedropperActive={isCurvesEyedropperActive}
-            eyedropperHoverTone={eyedropperHoverTone}
-            textureParams={textureParams}
-            stylizeParams={stylizeParams}
-            cropParams={cropParams}
-            cropTool={cropTool}
-            cropPreset={cropPreset}
-            customRatioLabel={customAspectLabel}
-            croppedDimensions={selectedLayerCroppedDimensions}
-            previewCroppedInCropTab={previewCroppedInCropTab}
-            hasToneOrColorEdits={hasToneOrColorEdits}
-            hasCurvesEdits={hasCurvesEdits}
-            hasStylizeEdits={hasStylizeEdits}
-            hasCropOrTransformEdits={hasCropOrTransformEdits}
-            disabled={isLoadingImage || isExporting}
-            onChangeParam={updateParam}
-            onResetParam={resetParam}
-            onChangeTextureParam={updateTextureParam}
-            onResetTextureParam={resetTextureParam}
-            onResetToneAndColor={resetToneAndColorParams}
-            onSelectCurveChannel={setActiveCurveChannel}
-            onToggleCurvesEyedropper={setIsCurvesEyedropperActive}
-            onChangeCurveChannelPoints={updateCurveChannelPoints}
-            onResetCurveChannel={resetCurveChannel}
-            onApplyCurvePreset={applyCurvePreset}
-            onResetCurves={resetCurvesParams}
-            onChangeStylizeParam={updateStylizeParam}
-            onResetStylizeParam={resetStylizeParam}
-            onResetStylize={resetStylizeParams}
-            onSelectCropTool={selectCropTool}
-            onChangeFreeCrop={updateFreeCrop}
-            onSelectCropPreset={selectCropPreset}
-            onApplyCustomRatio={applyCustomCropRatio}
-            onSetPreviewCropped={setPreviewCroppedInCropTab}
-            onChangeCropTransform={updateCropTransform}
-            onStepRotation90={stepRotation90}
-            onResetCrop={resetCropOnly}
-          />
+          {showInspectorPanel && (
+            <InspectorSidebar
+              selectedLayerName={selectedLayer.name}
+              selectedLayerIsBackground={selectedLayer.isBackground}
+              selectedLayerVisible={selectedLayer.visible}
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              params={params}
+              curvesParams={curvesParams}
+              curvesHistogram={curvesHistogram}
+              activeCurveChannel={activeCurveChannel}
+              isCurvesEyedropperActive={isCurvesEyedropperActive}
+              eyedropperHoverTone={eyedropperHoverTone}
+              textureParams={textureParams}
+              stylizeParams={stylizeParams}
+              cropParams={cropParams}
+              cropTool={cropTool}
+              cropPreset={cropPreset}
+              customRatioLabel={customAspectLabel}
+              croppedDimensions={selectedLayerCroppedDimensions}
+              previewCroppedInCropTab={previewCroppedInCropTab}
+              hasToneOrColorEdits={hasToneOrColorEdits}
+              hasCurvesEdits={hasCurvesEdits}
+              hasStylizeEdits={hasStylizeEdits}
+              hasCropOrTransformEdits={hasCropOrTransformEdits}
+              disabled={isLoadingImage || isExporting}
+              onChangeParam={updateParam}
+              onResetParam={resetParam}
+              onChangeTextureParam={updateTextureParam}
+              onResetTextureParam={resetTextureParam}
+              onResetToneAndColor={resetToneAndColorParams}
+              onSelectCurveChannel={setActiveCurveChannel}
+              onToggleCurvesEyedropper={setIsCurvesEyedropperActive}
+              onChangeCurveChannelPoints={updateCurveChannelPoints}
+              onResetCurveChannel={resetCurveChannel}
+              onApplyCurvePreset={applyCurvePreset}
+              onResetCurves={resetCurvesParams}
+              onChangeStylizeParam={updateStylizeParam}
+              onResetStylizeParam={resetStylizeParam}
+              onResetStylize={resetStylizeParams}
+              onSelectCropTool={selectCropTool}
+              onChangeFreeCrop={updateFreeCrop}
+              onSelectCropPreset={selectCropPreset}
+              onApplyCustomRatio={applyCustomCropRatio}
+              onSetPreviewCropped={setPreviewCroppedInCropTab}
+              onChangeCropTransform={updateCropTransform}
+              onStepRotation90={stepRotation90}
+              onResetCrop={resetCropOnly}
+            />
+          )}
         </main>
       ) : (
         <main className="flex-1 min-h-0 flex overflow-hidden">
@@ -342,6 +399,12 @@ export function App() {
           onConfirmExport={exportFullResolution}
         />
       )}
+
+      <HelpDialog
+        isOpen={helpSection !== null}
+        initialSection={helpSection ?? "shortcuts"}
+        onClose={() => setHelpSection(null)}
+      />
     </div>
   );
 }
