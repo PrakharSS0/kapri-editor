@@ -97,10 +97,10 @@ function LayerThumbnail({
   return (
     <canvas
       ref={canvasRef}
-      width={40}
-      height={40}
-      className={`w-10 h-10 rounded-lg border border-ink-800 kapri-checkerboard shrink-0 transition-opacity ${
-        visible ? "opacity-100" : "opacity-45"
+      width={38}
+      height={38}
+      className={`w-9.5 h-9.5 border border-ink-700 kapri-checkerboard shrink-0 transition-opacity ${
+        visible ? "opacity-100" : "opacity-40"
       }`}
     />
   );
@@ -146,7 +146,6 @@ export function LayersSidebar({
     e.target.value = "";
   };
 
-  // Display top-most layer first in the UI list
   const displayEntries = layers
     .map((layer, stackIndex) => ({ layer, stackIndex }))
     .reverse();
@@ -217,7 +216,6 @@ export function LayersSidebar({
     onUpdateLayerBlendMode(selectedLayer.id, BLEND_MODE_OPTIONS[nextIdx].id);
   };
 
-  // Close blend menu when disabled, selected layer changes, Escape pressed, or outside click
   useEffect(() => {
     if (!isBlendMenuOpen) return;
     if (disabled || !selectedLayer) {
@@ -298,7 +296,6 @@ export function LayersSidebar({
     selectedLayer,
   ]);
 
-  // Auto-scroll active blend option into view when opening the dropdown
   useEffect(() => {
     if (!isBlendMenuOpen) return;
     const itemEl = blendMenuRef.current?.querySelector<HTMLElement>(
@@ -335,16 +332,13 @@ export function LayersSidebar({
   return (
     <aside
       aria-label="Layers"
-      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-ink-800/80 bg-ink-950 flex flex-col max-h-[36vh] lg:max-h-none select-none"
+      className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-ink-800 bg-[#0f0f0f] flex flex-col max-h-[36vh] lg:max-h-none select-none"
     >
-      {/* Header + Add Image Action */}
-      <div className="px-3 py-2.5 border-b border-ink-800/80 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 border-b border-ink-800 bg-[#131313] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-accent-400 shrink-0" />
-          <span className="text-xs font-semibold tracking-tight text-ink-100">
-            Layers
-          </span>
-          <span className="px-1.5 py-0.5 rounded-md bg-ink-900 border border-ink-800 text-[10px] font-mono text-ink-400">
+          <Layers className="w-3.5 h-3.5 text-ink-300 shrink-0" />
+          <span className="text-xs font-semibold text-white">Layers</span>
+          <span className="retro-well px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-ink-300">
             {layers.length}
           </span>
         </div>
@@ -361,42 +355,38 @@ export function LayersSidebar({
           type="button"
           disabled={disabled || isAddingLayer}
           onClick={() => addInputRef.current?.click()}
-          title="Add an overlay image on top of the canvas"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-accent-500/15 hover:bg-accent-500/25 text-accent-300 border border-accent-500/40 transition-colors disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed shrink-0"
+          title="Add an overlay image layer"
+          className="retro-btn inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         >
           {isAddingLayer ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-3 h-3 animate-spin" />
           ) : (
-            <ImagePlus className="w-3.5 h-3.5" />
+            <ImagePlus className="w-3 h-3" />
           )}
-          <span>Add Image</span>
+          <span>Add Layer</span>
         </button>
       </div>
 
-      {/* Clip Studio–Style Layer Blending Mode & Alpha Opacity Controls */}
       {selectedLayer && (
-        <div className="px-3 py-2.5 border-b border-ink-800/80 bg-ink-900/35 space-y-2.5 shrink-0">
-          {/* Blending Mode Selector */}
+        <div className="px-3 py-2.5 border-b border-ink-800 space-y-2.5 shrink-0">
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <div className="flex items-center gap-1.5">
-                <Blend className="w-3 h-3 text-accent-400" />
-                <span className="text-[11px] font-medium text-ink-300">
-                  Blending Mode
-                </span>
+                <Blend className="w-3 h-3 text-ink-400" />
+                <span className="text-xs font-medium text-ink-300">Blend</span>
                 {(isNonNormalBlend || activePreviewMode !== null) && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+                  <span className="w-1.5 h-1.5 bg-white inline-block" />
                 )}
               </div>
 
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   disabled={disabled}
                   onClick={() => stepBlendMode(-1)}
                   title="Previous blending mode"
                   aria-label="Previous blending mode"
-                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  className="retro-btn p-0.5 text-ink-300 hover:text-white cursor-pointer disabled:opacity-35"
                 >
                   <ChevronLeft className="w-3 h-3" />
                 </button>
@@ -406,7 +396,7 @@ export function LayersSidebar({
                   onClick={() => stepBlendMode(1)}
                   title="Next blending mode"
                   aria-label="Next blending mode"
-                  className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  className="retro-btn p-0.5 text-ink-300 hover:text-white cursor-pointer disabled:opacity-35"
                 >
                   <ChevronRight className="w-3 h-3" />
                 </button>
@@ -420,7 +410,7 @@ export function LayersSidebar({
                     }}
                     title="Reset blending mode to Normal"
                     aria-label="Reset blending mode to Normal"
-                    className="p-0.5 ml-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer disabled:opacity-35"
+                    className="retro-btn p-0.5 text-ink-300 hover:text-white cursor-pointer disabled:opacity-35"
                   >
                     <RotateCcw className="w-3 h-3" />
                   </button>
@@ -437,68 +427,61 @@ export function LayersSidebar({
               aria-label="Layer blending mode"
               onClick={toggleBlendMenu}
               onKeyDown={(e) => {
-                if (!isBlendMenuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                if (
+                  !isBlendMenuOpen &&
+                  (e.key === "ArrowDown" || e.key === "ArrowUp")
+                ) {
                   e.preventDefault();
                   stepBlendMode(e.key === "ArrowDown" ? 1 : -1);
                 }
               }}
-              className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isBlendMenuOpen
-                  ? "bg-ink-900 border-accent-500/60 text-ink-50 shadow-xs"
-                  : isNonNormalBlend
-                    ? "bg-accent-500/12 border-accent-500/45 text-accent-200 hover:border-accent-400/70"
-                    : "bg-ink-900/80 border-ink-800 text-ink-200 hover:border-ink-700 hover:text-ink-100"
+              className={`w-full px-2.5 py-1.5 text-xs font-medium flex items-center justify-between gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                isBlendMenuOpen ? "retro-btn-active font-semibold" : "retro-btn"
               }`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="truncate">{displayedBlendInfo.label}</span>
                 {activePreviewMode && activePreviewMode !== committedBlendMode && (
-                  <span className="px-1 py-px rounded bg-accent-500/20 text-[9px] font-semibold uppercase tracking-wider text-accent-300 shrink-0">
+                  <span className="px-1 py-px border border-current text-[9px] uppercase shrink-0">
                     Preview
                   </span>
                 )}
               </div>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-ink-400 shrink-0 transition-transform ${
-                  isBlendMenuOpen ? "rotate-180 text-accent-300" : ""
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  isBlendMenuOpen ? "rotate-180" : ""
                 }`}
               />
             </button>
 
-            <p className="mt-1 text-[10px] text-ink-500 leading-snug line-clamp-2">
-              {displayedBlendInfo.description}
-            </p>
-
             {!hasVisibleLayerBeneath &&
               displayedBlendMode !== DEFAULT_BLEND_MODE && (
-                <p className="mt-1 text-[10px] text-accent-300/85 leading-snug">
-                  Add an overlay or move this layer above another visible layer to
-                  see {displayedBlendInfo.label} blending.
+                <p className="mt-1.5 text-[11px] text-ink-400 leading-snug">
+                  Place above a visible layer to see {displayedBlendInfo.label}.
                 </p>
               )}
           </div>
 
-          {/* Alpha Blending / Layer Opacity Control */}
-          <div className="pt-2 border-t border-ink-800/60">
+          <div className="pt-2 border-t border-ink-800">
             <div className="flex items-center justify-between mb-1.5">
               <button
                 type="button"
                 disabled={disabled}
                 onDoubleClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
-                title="Layer alpha opacity (Double-click to reset to 100%)"
-                className="flex items-center gap-1.5 text-[11px] font-medium text-ink-300 hover:text-ink-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                title="Layer opacity (Double-click to reset to 100%)"
+                className="flex items-center gap-1.5 text-xs font-medium text-ink-200 hover:text-white transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <span>Opacity</span>
                 {selectedLayer.opacity < 0.995 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent-400" />
+                  <span className="w-1.5 h-1.5 bg-white inline-block" />
                 )}
               </button>
 
               <div className="flex items-center gap-1.5">
                 <span
-                  className={`text-[11px] font-mono tabular-nums ${
+                  className={`text-xs font-mono tabular-nums ${
                     selectedLayer.opacity < 0.995
-                      ? "text-accent-300 font-medium"
+                      ? "text-white font-medium"
                       : "text-ink-400"
                   }`}
                 >
@@ -510,7 +493,7 @@ export function LayersSidebar({
                     disabled={disabled}
                     onClick={() => onUpdateLayerOpacity(selectedLayer.id, 1)}
                     title="Reset opacity to 100%"
-                    className="p-0.5 rounded hover:bg-ink-800 text-ink-500 hover:text-ink-200 transition-colors cursor-pointer"
+                    className="p-0.5 rounded-xs hover:bg-ink-800 text-ink-400 hover:text-white transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                   </button>
@@ -520,7 +503,7 @@ export function LayersSidebar({
 
             <div className="relative flex items-center">
               <div
-                className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-accent-500/75"
+                className="pointer-events-none absolute left-0 h-1 bg-white/85"
                 style={{ width: `${Math.round(selectedLayer.opacity * 100)}%` }}
               />
               <input
@@ -538,14 +521,13 @@ export function LayersSidebar({
                   )
                 }
                 aria-label="Layer opacity"
-                className="kapri-slider w-full bg-ink-800 disabled:opacity-40"
+                className="kapri-slider w-full disabled:opacity-40"
               />
             </div>
           </div>
         </div>
       )}
 
-      {/* Portal Blending Mode Menu (Categorized Clip Studio Paint Palette) */}
       {isBlendMenuOpen &&
         selectedLayer &&
         menuAnchor &&
@@ -554,7 +536,7 @@ export function LayersSidebar({
           <div
             ref={blendMenuRef}
             role="listbox"
-            aria-label="Clip Studio layer blending modes"
+            aria-label="Layer blending modes"
             onMouseLeave={() => onPreviewLayerBlendMode(null)}
             style={{
               top: `${menuAnchor.top}px`,
@@ -562,16 +544,16 @@ export function LayersSidebar({
               width: `${menuAnchor.width}px`,
               maxHeight: `${menuAnchor.maxHeight}px`,
             }}
-            className="fixed z-50 overflow-y-auto rounded-xl bg-ink-950/98 backdrop-blur-md border border-ink-700/90 shadow-2xl shadow-black/85 py-1.5 select-none"
+            className="fixed z-50 overflow-y-auto retro-window py-1 select-none"
           >
             {BLEND_MODE_GROUPS.map((group, groupIdx) => (
               <div
                 key={group.id}
                 className={
-                  groupIdx > 0 ? "mt-1 pt-1 border-t border-ink-800/80" : ""
+                  groupIdx > 0 ? "mt-1 pt-1 border-t border-ink-800" : ""
                 }
               >
-                <div className="px-2.5 py-1 text-[9px] font-semibold uppercase tracking-wider text-ink-500">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
                   {group.label}
                 </div>
                 {group.modes.map((opt) => {
@@ -594,18 +576,18 @@ export function LayersSidebar({
                         onUpdateLayerBlendMode(selectedLayer.id, opt.id);
                         setIsBlendMenuOpen(false);
                       }}
-                      className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                      className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs cursor-pointer ${
                         isCommitted
-                          ? "bg-accent-500/18 text-accent-200 font-medium"
+                          ? "bg-white text-black font-semibold"
                           : isPreviewed
-                            ? "bg-ink-800/90 text-ink-50"
-                            : "text-ink-300 hover:bg-ink-900 hover:text-ink-100"
+                            ? "bg-ink-800 text-white"
+                            : "text-ink-200 hover:bg-white hover:text-black"
                       }`}
                       title={opt.description}
                     >
                       <span className="truncate">{opt.label}</span>
                       {isCommitted && (
-                        <Check className="w-3.5 h-3.5 text-accent-400 shrink-0" />
+                        <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.2]" />
                       )}
                     </button>
                   );
@@ -616,7 +598,6 @@ export function LayersSidebar({
           document.body
         )}
 
-      {/* Scrollable Layer Stack (Top-to-Bottom) */}
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
         {displayEntries.map(({ layer, stackIndex }) => {
           const isSelected = layer.id === selectedLayer?.id;
@@ -642,11 +623,11 @@ export function LayersSidebar({
                 }
               }}
               aria-pressed={isSelected}
-              className={`group rounded-xl border p-2 flex items-center gap-2 transition-all cursor-pointer ${
+              className={`p-2 flex items-center gap-2 transition-colors cursor-pointer ${
                 isSelected
-                  ? "bg-accent-500/12 border-accent-500/50 shadow-xs"
-                  : "bg-ink-900/45 border-ink-800/80 hover:border-ink-700 hover:bg-ink-900/80"
-              } ${!layer.visible ? "opacity-60" : ""}`}
+                  ? "bg-[#1a1a1a] border border-white"
+                  : "retro-card hover:border-ink-600"
+              } ${!layer.visible ? "opacity-55" : ""}`}
             >
               <LayerThumbnail
                 preview={layer.editedPreview}
@@ -656,8 +637,8 @@ export function LayersSidebar({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`text-xs font-medium truncate ${
-                      isSelected ? "text-ink-100" : "text-ink-300"
+                    className={`text-xs truncate ${
+                      isSelected ? "text-white font-semibold" : "text-ink-200 font-medium"
                     }`}
                     title={layer.name}
                   >
@@ -665,43 +646,42 @@ export function LayersSidebar({
                   </span>
                   {edited && (
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0"
-                      title="Layer has Kapri adjustments or blending"
+                      className="w-1.5 h-1.5 bg-white shrink-0"
+                      title="Layer has adjustments or blending"
                     />
                   )}
                 </div>
 
-                <div className="flex items-center flex-wrap gap-1 mt-0.5">
+                <div className="flex items-center flex-wrap gap-1 mt-1">
                   <span
-                    className={`px-1 py-px rounded text-[9px] font-semibold uppercase tracking-wider ${
+                    className={`px-1 py-px text-[9px] font-semibold uppercase tracking-wide border ${
                       layer.isBackground
-                        ? "bg-ink-800 text-ink-300"
-                        : "bg-accent-500/15 text-accent-300"
+                        ? "bg-[#181818] border-ink-700 text-ink-300"
+                        : "bg-white border-white text-black"
                     }`}
                   >
                     {layer.isBackground ? "Base" : "Overlay"}
                   </span>
                   {layerBlendLabel ? (
                     <span
-                      className="px-1 py-px rounded bg-accent-500/20 border border-accent-500/35 text-[9px] font-medium text-accent-200 truncate max-w-[5.5rem]"
+                      className="px-1 py-px bg-[#181818] border border-ink-600 text-[9px] font-medium text-ink-100 truncate max-w-[5.5rem]"
                       title={`Blend mode: ${layerBlendLabel}`}
                     >
                       {layerBlendLabel}
                     </span>
                   ) : (
-                    <span className="text-[10px] font-mono text-ink-500 truncate">
+                    <span className="text-[10px] font-mono tabular-nums text-ink-400 truncate">
                       {layer.metadata.fullWidth}×{layer.metadata.fullHeight}
                     </span>
                   )}
                   {layer.opacity < 0.995 && (
-                    <span className="px-1 py-px rounded bg-ink-800 text-[9px] font-mono text-accent-300 shrink-0">
+                    <span className="px-1 py-px bg-[#181818] border border-ink-700 text-[9px] font-mono tabular-nums text-ink-200 shrink-0">
                       {Math.round(layer.opacity * 100)}%
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Layer Visibility & Z-Order Controls */}
               <div
                 className="flex items-center gap-0.5 shrink-0"
                 onClick={(e) => e.stopPropagation()}
@@ -713,11 +693,7 @@ export function LayersSidebar({
                   aria-label={layer.visible ? "Hide layer" : "Show layer"}
                   aria-pressed={layer.visible}
                   title={layer.visible ? "Hide layer" : "Show layer"}
-                  className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-35 ${
-                    layer.visible
-                      ? "text-ink-300 hover:bg-ink-800 hover:text-ink-100"
-                      : "text-ink-500 hover:bg-ink-800 hover:text-ink-300"
-                  }`}
+                  className="p-1 rounded-xs text-ink-300 hover:bg-ink-800 hover:text-white transition-colors cursor-pointer disabled:opacity-35"
                 >
                   {layer.visible ? (
                     <Eye className="w-3.5 h-3.5" />
@@ -731,8 +707,8 @@ export function LayersSidebar({
                   disabled={disabled || isTopMost}
                   onClick={() => onMoveLayerUp(layer.id)}
                   aria-label="Move layer upward"
-                  title="Move layer up (bring forward)"
-                  className="p-1 rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                  title="Move layer up"
+                  className="p-1 rounded-xs text-ink-400 hover:bg-ink-800 hover:text-white transition-colors cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
@@ -742,8 +718,8 @@ export function LayersSidebar({
                   disabled={disabled || isBottomMost}
                   onClick={() => onMoveLayerDown(layer.id)}
                   aria-label="Move layer downward"
-                  title="Move layer down (send backward)"
-                  className="p-1 rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100 transition-colors disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                  title="Move layer down"
+                  className="p-1 rounded-xs text-ink-400 hover:bg-ink-800 hover:text-white transition-colors cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
@@ -755,7 +731,7 @@ export function LayersSidebar({
                     onClick={() => onRemoveLayer(layer.id)}
                     aria-label="Remove overlay layer"
                     title="Remove overlay layer"
-                    className="p-1 rounded-md text-ink-500 hover:bg-red-950/70 hover:text-red-300 transition-colors disabled:opacity-30 cursor-pointer"
+                    className="p-1 rounded-xs text-ink-400 hover:bg-red-950/70 hover:text-red-300 transition-colors cursor-pointer disabled:opacity-30"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -766,31 +742,31 @@ export function LayersSidebar({
         })}
       </div>
 
-      {/* Footer: Selected Layer Placement Readout */}
       {selectedLayer && (
-        <div className="px-3 py-2 border-t border-ink-900 bg-ink-950/80 text-[10px] text-ink-500 space-y-1 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-ink-400 truncate">
+        <div className="px-3 py-2 border-t border-ink-800 bg-[#121212] text-[10px] font-mono tabular-nums text-ink-400 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 truncate">
+            <span>
               X {offsetXPct > 0 ? "+" : ""}
-              {offsetXPct}% · Y {offsetYPct > 0 ? "+" : ""}
-              {offsetYPct}% · {scalePct}%
+              {offsetXPct}%
             </span>
-            {!isSelectedAtDefaultPlacement && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onResetLayerPlacement(selectedLayer.id)}
-                title="Reset layer position and size"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-ink-900 hover:bg-ink-800 border border-ink-800 text-[10px] font-medium text-ink-300 hover:text-accent-300 transition-colors cursor-pointer shrink-0"
-              >
-                <RotateCcw className="w-2.5 h-2.5" />
-                <span>Reset Pos</span>
-              </button>
-            )}
+            <span>
+              Y {offsetYPct > 0 ? "+" : ""}
+              {offsetYPct}%
+            </span>
+            <span>{scalePct}%</span>
           </div>
-          <div className="text-[10px] text-ink-500">
-            Drag on canvas to move · Corners resize
-          </div>
+          {!isSelectedAtDefaultPlacement && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onResetLayerPlacement(selectedLayer.id)}
+              title="Reset layer position and size"
+              className="retro-btn inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-sans font-medium text-ink-100 cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
       )}
     </aside>

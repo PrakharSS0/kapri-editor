@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorClient } from "../engine/EditorClient";
 import { decodeImageFile } from "../engine/decode";
 import { exportFullResFrame, stripFileExtension } from "../engine/export";
@@ -166,6 +166,32 @@ function defaultPlacementForLayer(
   );
 }
 
+/**
+ * Lightweight parameter-only fingerprint of the active document and its layers
+ * (excludes preview pixel buffers & histograms so async worker frames do not invalidate export state).
+ */
+function buildProjectExportSignature(
+  doc: DocumentInfo | null,
+  layers: readonly LayerState[]
+): string | null {
+  if (!doc || layers.length === 0) return null;
+  return JSON.stringify({
+    docId: doc.id,
+    layers: layers.map((l) => ({
+      id: l.id,
+      visible: l.visible,
+      opacity: l.opacity,
+      blendMode: l.blendMode,
+      placement: l.placement,
+      params: l.params,
+      curvesParams: l.curvesParams,
+      textureParams: l.textureParams,
+      stylizeParams: l.stylizeParams,
+      cropParams: l.cropParams,
+    })),
+  });
+}
+
 function decodeCurvesStats(stats: PreviewCurvesStatsPayload): {
   curvesHistogram: LayerState["curvesHistogram"];
   preCurveProbe: PreCurveProbeData | null;
@@ -214,6 +240,7 @@ export function usePhotoEditor() {
   const [isSessionSaved, setIsSessionSaved] = useState(false);
   const [isAddingLayer, setIsAddingLayer] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [lastExportedSignature, setLastExportedSignature] = useState<string | null>(null);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -869,6 +896,7 @@ export function usePhotoEditor() {
         setPreviewCroppedState(manifest.previewCroppedInCropTab);
         setLastRenderMs(latestRenderMs);
         setIsComparingOriginal(false);
+        setLastExportedSignature(null);
         setIsSessionSaved(true);
       } catch (err) {
         if (!isCancelled()) {
@@ -948,6 +976,7 @@ export function usePhotoEditor() {
     isHydratingSessionRef.current = false;
     setIsRestoringSession(false);
     setIsSessionSaved(false);
+    setLastExportedSignature(null);
     setIsLoadingImage(true);
     setErrorMessage(null);
 
@@ -1810,6 +1839,7 @@ export function usePhotoEditor() {
         throw new Error(msg);
       }
 
+      const exportedSignature = buildProjectExportSignature(doc, currentLayers);
       setIsExporting(true);
       setErrorMessage(null);
       try {
@@ -1832,6 +1862,7 @@ export function usePhotoEditor() {
             base.cropParams
           );
           await exportFullResFrame(fullFrame, options);
+          setLastExportedSignature(exportedSignature);
           return;
         }
 
@@ -1871,6 +1902,7 @@ export function usePhotoEditor() {
           options.format === "image/jpeg"
         );
         await exportFullResFrame(compositedFrame, options);
+        setLastExportedSignature(exportedSignature);
       } catch (err) {
         setErrorMessage(
           err instanceof Error ? err.message : "Full-resolution export failed."
@@ -1943,6 +1975,14 @@ export function usePhotoEditor() {
       selectedLayer.editedPreview.height === selectedLayer.metadata.previewHeight
   );
 
+  const currentProjectSignature = useMemo(
+    () => buildProjectExportSignature(documentInfo, layers),
+    [documentInfo, layers]
+  );
+  const hasUnexportedProject = Boolean(
+    currentProjectSignature && currentProjectSignature !== lastExportedSignature
+  );
+
   const defaultExportBaseName = documentInfo
     ? `${stripFileExtension(documentInfo.fileName)}-kapri`
     : "kapri-edited";
@@ -1979,6 +2019,7 @@ export function usePhotoEditor() {
     setLastRenderMs(null);
     setIsComparingOriginal(false);
     setIsSessionSaved(false);
+    setLastExportedSignature(null);
     setErrorMessage(null);
 
     await clearPersistedSession();
@@ -2017,6 +2058,7 @@ export function usePhotoEditor() {
     hasStylizeEdits,
     hasCropOrTransformEdits,
     hasEdits: hasAnyEdits,
+    hasUnexportedProject,
     selectedLayerHasResettableState,
     hasVisibleLayers,
     selectedLayerCroppedDimensions,

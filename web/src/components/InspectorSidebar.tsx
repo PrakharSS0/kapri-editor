@@ -1,4 +1,4 @@
-import { Crop, EyeOff, Sliders, Spline, WandSparkles } from "lucide-react";
+import { Crop, EyeOff, Grid2x2, Sliders, Spline } from "lucide-react";
 import { AdjustmentsPanel } from "./AdjustmentsPanel";
 import { CropPanel } from "./CropPanel";
 import { CurvesPanel } from "./CurvesPanel";
@@ -143,22 +143,53 @@ export function InspectorSidebar({
   onStepRotation90,
   onResetCrop,
 }: InspectorSidebarProps) {
+  const tabs: {
+    id: InspectorTab;
+    label: string;
+    icon: typeof Sliders;
+    edited: boolean;
+  }[] = [
+    {
+      id: "adjustments",
+      label: "Adjust",
+      icon: Sliders,
+      edited: hasToneOrColorEdits,
+    },
+    {
+      id: "curves",
+      label: "Curves",
+      icon: Spline,
+      edited: hasCurvesEdits,
+    },
+    {
+      id: "effects",
+      label: "Effects",
+      icon: Grid2x2,
+      edited: hasStylizeEdits,
+    },
+    {
+      id: "crop",
+      label: "Crop",
+      icon: Crop,
+      edited: hasCropOrTransformEdits,
+    },
+  ];
+
   return (
-    <aside className="w-full lg:w-84 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800/80 bg-ink-950 flex flex-col max-h-[45vh] lg:max-h-none">
-      {/* Active Layer Context Strip */}
-      <div className="px-3 py-2 border-b border-ink-800/80 bg-ink-900/40 flex items-center justify-between gap-2 shrink-0">
+    <aside className="w-full lg:w-82 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800 bg-[#0f0f0f] flex flex-col max-h-[45vh] lg:max-h-none select-none">
+      <div className="px-3.5 py-2 border-b border-ink-800 bg-[#131313] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+            className={`px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide shrink-0 border ${
               selectedLayerIsBackground
-                ? "bg-ink-800 text-ink-300"
-                : "bg-accent-500/15 text-accent-300 border border-accent-500/30"
+                ? "bg-[#1c1c1c] border-ink-700 text-ink-300"
+                : "bg-white border-white text-black"
             }`}
           >
-            {selectedLayerIsBackground ? "Background" : "Overlay"}
+            {selectedLayerIsBackground ? "Base" : "Overlay"}
           </span>
           <span
-            className="text-xs font-medium text-ink-200 truncate"
+            className="text-xs font-medium text-ink-100 truncate"
             title={selectedLayerName}
           >
             {selectedLayerName}
@@ -166,95 +197,48 @@ export function InspectorSidebar({
         </div>
 
         {!selectedLayerVisible && (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-ink-900 border border-ink-700 text-[10px] font-medium text-accent-300 shrink-0">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#1a1a1a] border border-ink-700 text-[10px] font-medium text-ink-200 shrink-0">
             <EyeOff className="w-3 h-3" />
             <span>Hidden</span>
           </span>
         )}
       </div>
 
-      {/* Top Mode Switcher: Adjust · Curves · Effects · Crop */}
-      <div className="p-2 border-b border-ink-800/80 shrink-0">
+      <div className="p-2 border-b border-ink-800 shrink-0">
         <div
           role="tablist"
           aria-label="Editor tool sections"
-          className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-ink-900/90 border border-ink-800/80"
+          className="grid grid-cols-4 gap-1"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "adjustments"}
-            onClick={() => onSelectTab("adjustments")}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-              activeTab === "adjustments"
-                ? "bg-ink-800 text-accent-300 shadow-xs"
-                : "text-ink-400 hover:text-ink-200"
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5 shrink-0" />
-            <span>Adjust</span>
-            {hasToneOrColorEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "curves"}
-            onClick={() => onSelectTab("curves")}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-              activeTab === "curves"
-                ? "bg-ink-800 text-accent-300 shadow-xs"
-                : "text-ink-400 hover:text-ink-200"
-            }`}
-          >
-            <Spline className="w-3.5 h-3.5 shrink-0" />
-            <span>Curves</span>
-            {hasCurvesEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "effects"}
-            onClick={() => onSelectTab("effects")}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-              activeTab === "effects"
-                ? "bg-ink-800 text-accent-300 shadow-xs"
-                : "text-ink-400 hover:text-ink-200"
-            }`}
-          >
-            <WandSparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Effects</span>
-            {hasStylizeEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "crop"}
-            onClick={() => onSelectTab("crop")}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-              activeTab === "crop"
-                ? "bg-ink-800 text-accent-300 shadow-xs"
-                : "text-ink-400 hover:text-ink-200"
-            }`}
-          >
-            <Crop className="w-3.5 h-3.5 shrink-0" />
-            <span>Crop</span>
-            {hasCropOrTransformEdits && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-400 shrink-0" />
-            )}
-          </button>
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const isActive = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onSelectTab(t.id)}
+                className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 text-[11px] font-medium cursor-pointer ${
+                  isActive ? "retro-btn-active font-semibold" : "retro-btn"
+                }`}
+              >
+                <Icon className="w-3 h-3 shrink-0" />
+                <span>{t.label}</span>
+                {t.edited && (
+                  <span
+                    className={`w-1.5 h-1.5 shrink-0 ${
+                      isActive ? "bg-black" : "bg-white"
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Active Tool Panel */}
       {activeTab === "adjustments" ? (
         <AdjustmentsPanel
           params={params}
@@ -312,18 +296,17 @@ export function InspectorSidebar({
         />
       )}
 
-      {/* Shared Footer Shortcut Hint */}
-      <div className="px-4 py-2.5 border-t border-ink-900 bg-ink-950/80 text-[11px] text-ink-500 flex items-center justify-between shrink-0">
-        <span>
+      <div className="px-3.5 py-2 border-t border-ink-800 bg-[#121212] text-[11px] text-ink-400 flex items-center justify-between gap-2 shrink-0">
+        <span className="truncate">
           {activeTab === "crop"
             ? cropTool === "pen"
-              ? "Click points to trace · Enter closes"
-              : "Drag handles or sliders to frame"
+              ? "Click to add points, press Enter to close"
+              : "Drag handles or use sliders to frame"
             : activeTab === "curves"
-              ? "Click to add point · Double-click removes"
+              ? "Click to add point, double-click to remove"
               : "Double-click any slider to reset"}
         </span>
-        <kbd className="px-1.5 py-0.5 rounded bg-ink-900 border border-ink-800 font-mono text-[10px] text-ink-400">
+        <kbd className="retro-well px-1.5 py-0.5 font-mono text-[10px] text-ink-200 shrink-0">
           Hold \
         </kbd>
       </div>

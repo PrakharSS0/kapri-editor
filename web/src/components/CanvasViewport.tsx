@@ -1,19 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Loader2,
-  Maximize2,
-  TrendingDown,
-  Upload,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { Loader2, Maximize2, Upload, ZoomIn, ZoomOut } from "lucide-react";
 import { CropOverlay } from "./CropOverlay";
 import { PenCropOverlay } from "./PenCropOverlay";
-import {
-  estimateStylizeCompression,
-  formatByteSize,
-  type CompressionStats,
-} from "../engine/compression";
 import {
   compositePreviewLayersWasm,
   ensureMainThreadWasmCompositor,
@@ -37,7 +25,6 @@ import {
   type CurvePoint,
   type SampledPreCurveTone,
 } from "../types/curves";
-import { isNeutralStylizeParams } from "../types/stylize";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
   computeBackgroundMargins,
@@ -102,6 +89,9 @@ interface CanvasViewportProps {
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
   isAddingLayer: boolean;
+  zoomScale: number | "fit";
+  onSetZoomScale: (zoom: number | "fit") => void;
+  onStepZoom: (delta: number) => void;
   onSelectLayer: (layerId: string) => void;
   onUpdateLayerPlacement: (layerId: string, placement: LayerPlacement) => void;
   onChangeCropBox: (
@@ -146,6 +136,9 @@ export function CanvasViewport({
   isComparingOriginal,
   isLoadingImage,
   isAddingLayer,
+  zoomScale,
+  onSetZoomScale,
+  onStepZoom,
   onSelectLayer,
   onUpdateLayerPlacement,
   onChangeCropBox,
@@ -163,17 +156,14 @@ export function CanvasViewport({
   >(new Map());
   const compositeBufferRef = useRef<ImageData | null>(null);
   const dragSessionRef = useRef<LayerDragSession | null>(null);
-  // Shift acts as a temporary modifier: magnetic snapping + guides only while held
   const shiftHeldRef = useRef(false);
-  const reapplyDragForModifierRef = useRef<() => void>(() => { });
+  const reapplyDragForModifierRef = useRef<() => void>(() => {});
 
   const [wasmCompositorReady, setWasmCompositorReady] = useState(() =>
     isMainThreadWasmCompositorReady()
   );
-  const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
   const [isDragOverlay, setIsDragOverlay] = useState(false);
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
-  // Mirrors of the drag/Shift refs so the contextual hint re-renders on change
   const [isMoveDragging, setIsMoveDragging] = useState(false);
   const [isShiftHeld, setIsShiftHeld] = useState(false);
   const [activeMargins, setActiveMargins] = useState<{
@@ -194,7 +184,6 @@ export function CanvasViewport({
       ? layers[0].editedPreview.height
       : documentInfo.previewHeight;
 
-  // Eagerly initialize main-thread Rust WASM LayerCompositor for zero-lag blend previews
   useEffect(() => {
     if (wasmCompositorReady) return;
     let cancelled = false;
@@ -204,15 +193,12 @@ export function CanvasViewport({
           setWasmCompositorReady(true);
         }
       })
-      .catch(() => {
-        // Fallback 2D canvas path stays active if WASM init fails
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [wasmCompositorReady]);
 
-  // Composite all visible layers bottom-to-top onto the backing HTML5 Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || canvasWidth <= 0 || canvasHeight <= 0) return;
@@ -235,10 +221,10 @@ export function CanvasViewport({
       }
       const expectedCroppedPrev = hasActiveCropBox(layer.cropParams)
         ? resolvePixelCropDimensions(
-          layer.cropParams,
-          layer.metadata.previewWidth,
-          layer.metadata.previewHeight
-        )
+            layer.cropParams,
+            layer.metadata.previewWidth,
+            layer.metadata.previewHeight
+          )
         : null;
       const isUncroppedPreviewInFlight =
         expectedCroppedPrev !== null &&
@@ -259,7 +245,6 @@ export function CanvasViewport({
       );
     };
 
-    // Primary Path: Exact Rust WebAssembly Porter-Duff + 28 Clip Studio Blend Mode Compositor
     if (wasmCompositorReady) {
       let targetImgData = compositeBufferRef.current;
       if (
@@ -304,7 +289,6 @@ export function CanvasViewport({
       }
     }
 
-    // Boot Fallback (first ~5 ms while WASM module compiles)
     const cache = layerCanvasCacheRef.current;
     const activeIds = new Set(layers.map((l) => l.id));
     for (const cachedId of cache.keys()) {
@@ -371,17 +355,10 @@ export function CanvasViewport({
     wasmCompositorReady,
   ]);
 
-  // Reset zoom to fit only when a brand-new base document is loaded
-  useEffect(() => {
-    setZoomScale("fit");
-  }, [documentInfo.id]);
-
-  // Keep the latest drag re-evaluation callback reachable from stable key listeners
   useEffect(() => {
     reapplyDragForModifierRef.current = reapplyDragForModifier;
   });
 
-  // Track Shift as a temporary modifier; re-evaluate an in-progress drag immediately
   useEffect(() => {
     const setShift = (held: boolean) => {
       if (shiftHeldRef.current === held) return;
@@ -434,11 +411,11 @@ export function CanvasViewport({
       const refFrame: NormalizedRect =
         !layer.isBackground && bgLayer && bgLayer.visible && !singleCroppedOutput
           ? computeLayerVisibleRect(
-            bgLayer,
-            documentInfo.fullWidth,
-            documentInfo.fullHeight,
-            false
-          )
+              bgLayer,
+              documentInfo.fullWidth,
+              documentInfo.fullHeight,
+              false
+            )
           : { left: 0, top: 0, width: 1, height: 1 };
       margins = computeBackgroundMargins(
         refFrame,
@@ -613,22 +590,15 @@ export function CanvasViewport({
     }
   };
 
-  const stepZoom = (delta: number) => {
-    setZoomScale((prev) => {
-      const current = prev === "fit" ? 1 : prev;
-      return Math.min(3, Math.max(0.25, Number((current + delta).toFixed(2))));
-    });
-  };
-
   const selectedLayer =
     layers.find((l) => l.id === selectedLayerId) ?? layers[0] ?? null;
   const cropHostRect =
     showCropOverlay && selectedLayer
       ? computeLayerUncroppedRect(
-        selectedLayer,
-        documentInfo.fullWidth,
-        documentInfo.fullHeight
-      )
+          selectedLayer,
+          documentInfo.fullWidth,
+          documentInfo.fullHeight
+        )
       : null;
 
   const selectedLayerVisibleRect: NormalizedRect | null =
@@ -636,11 +606,11 @@ export function CanvasViewport({
       ? singleCroppedOutput
         ? { left: 0, top: 0, width: 1, height: 1 }
         : computeLayerVisibleRect(
-          selectedLayer,
-          documentInfo.fullWidth,
-          documentInfo.fullHeight,
-          false
-        )
+            selectedLayer,
+            documentInfo.fullWidth,
+            documentInfo.fullHeight,
+            false
+          )
       : null;
 
   const sampleSelectedLayerToneAtPointer = (
@@ -656,7 +626,6 @@ export function CanvasViewport({
     const v = (clientY - rect.top) / rect.height;
     if (u < 0 || u > 1 || v < 0 || v > 1) return null;
 
-    // Ignore transparent cutout holes (e.g. freeform polygon masks or rotated corners)
     const preview = selectedLayer.editedPreview;
     if (preview.width > 0 && preview.height > 0) {
       const px = Math.min(preview.width - 1, Math.floor(u * preview.width));
@@ -731,202 +700,142 @@ export function CanvasViewport({
     }
   };
 
-  // Prefer the selected layer if it uses Dithering / Halftone / Pixel Scale; otherwise fall back to topmost active stylized layer
-  const activeStylizedLayer =
-    selectedLayer &&
-      selectedLayer.visible &&
-      !isNeutralStylizeParams(selectedLayer.stylizeParams)
-      ? selectedLayer
-      : [...layers]
-        .reverse()
-        .find((l) => l.visible && !isNeutralStylizeParams(l.stylizeParams)) ??
-      null;
-
-  const stylizedFullCropDims = activeStylizedLayer
-    ? resolvePixelCropDimensions(
-      activeStylizedLayer.cropParams,
-      activeStylizedLayer.metadata.fullWidth,
-      activeStylizedLayer.metadata.fullHeight
-    )
-    : null;
-  const stylizedFullWidth = stylizedFullCropDims?.width ?? 0;
-  const stylizedFullHeight = stylizedFullCropDims?.height ?? 0;
-  const stylizedPreviewData = activeStylizedLayer?.editedPreview ?? null;
-  const stylizedParams = activeStylizedLayer?.stylizeParams ?? null;
-
-  const [compressionStats, setCompressionStats] =
-    useState<CompressionStats | null>(null);
-
-  useEffect(() => {
-    if (
-      !stylizedPreviewData ||
-      !stylizedParams ||
-      stylizedFullWidth <= 0 ||
-      stylizedFullHeight <= 0
-    ) {
-      setCompressionStats(null);
-      return;
-    }
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void estimateStylizeCompression(
-        stylizedPreviewData.imageData,
-        stylizedParams,
-        stylizedFullWidth,
-        stylizedFullHeight
-      ).then((stats) => {
-        if (!cancelled) {
-          setCompressionStats(stats);
-        }
-      });
-    }, 90);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    stylizedFullHeight,
-    stylizedFullWidth,
-    stylizedParams,
-    stylizedPreviewData,
-  ]);
-
   return (
     <div
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative flex-1 min-w-0 min-h-0 flex flex-col kapri-glow overflow-hidden select-none"
+      className="relative flex-1 min-w-0 min-h-0 flex flex-col kapri-stage overflow-hidden select-none"
     >
-      {/* Canvas Stage */}
       <div
-        className={`flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 ${zoomScale === "fit" ? "overflow-hidden" : "overflow-auto"
-          }`}
+        className={`flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 ${
+          zoomScale === "fit" ? "overflow-hidden" : "overflow-auto"
+        }`}
       >
         <div
-          className={`relative shadow-2xl shadow-black/70 ring-1 ring-ink-800/90 kapri-checkerboard rounded-sm ${zoomScale === "fit"
+          className={`relative border border-ink-700 shadow-2xl shadow-black/80 kapri-checkerboard ${
+            zoomScale === "fit"
               ? "max-w-full max-h-full flex items-center justify-center"
               : "shrink-0"
-            }`}
+          }`}
         >
           <canvas
             ref={canvasRef}
             style={
               zoomScale === "fit"
                 ? {
-                  maxWidth: "100%",
-                  maxHeight: "calc(100vh - 8.5rem)",
-                  width: "auto",
-                  height: "auto",
-                }
+                    maxWidth: "100%",
+                    maxHeight: "calc(100vh - 8.5rem)",
+                    width: "auto",
+                    height: "auto",
+                  }
                 : {
-                  width: `${Math.round(canvasWidth * zoomScale)}px`,
-                  height: `${Math.round(canvasHeight * zoomScale)}px`,
-                }
+                    width: `${Math.round(canvasWidth * zoomScale)}px`,
+                    height: `${Math.round(canvasHeight * zoomScale)}px`,
+                  }
             }
             className="block"
           />
 
-          {/* Interactive Layer Bounding Boxes (Select + Click & Drag Translation + Corner Resize) */}
-          {!showCropOverlay && !isComparingOriginal && !isCurvesEyedropperActive && (
-            <div
-              ref={stageOverlayRef}
-              onPointerMove={handleLayerPointerMove}
-              onPointerUp={endLayerDrag}
-              onPointerCancel={endLayerDrag}
-              className="absolute inset-0 z-10 select-none touch-none"
-            >
-              {layers.map((layer, idx) => {
-                if (!layer.visible) return null;
+          {!showCropOverlay &&
+            !isComparingOriginal &&
+            !isCurvesEyedropperActive && (
+              <div
+                ref={stageOverlayRef}
+                onPointerMove={handleLayerPointerMove}
+                onPointerUp={endLayerDrag}
+                onPointerCancel={endLayerDrag}
+                className="absolute inset-0 z-10 select-none touch-none"
+              >
+                {layers.map((layer, idx) => {
+                  if (!layer.visible) return null;
 
-                const isSelected = layer.id === selectedLayer?.id;
-                const isDragging = draggingLayerId === layer.id;
-                const rect: NormalizedRect = singleCroppedOutput
-                  ? { left: 0, top: 0, width: 1, height: 1 }
-                  : computeLayerVisibleRect(
-                    layer,
-                    documentInfo.fullWidth,
-                    documentInfo.fullHeight,
-                    false
-                  );
+                  const isSelected = layer.id === selectedLayer?.id;
+                  const isDragging = draggingLayerId === layer.id;
+                  const rect: NormalizedRect = singleCroppedOutput
+                    ? { left: 0, top: 0, width: 1, height: 1 }
+                    : computeLayerVisibleRect(
+                        layer,
+                        documentInfo.fullWidth,
+                        documentInfo.fullHeight,
+                        false
+                      );
 
-                const showSubtleBgBox =
-                  layer.isBackground &&
-                  isSelected &&
-                  (layers.length > 1 ||
-                    !isDefaultPlacement(
-                      layer.placement,
-                      DEFAULT_BACKGROUND_PLACEMENT
-                    ));
+                  const showSubtleBgBox =
+                    layer.isBackground &&
+                    isSelected &&
+                    (layers.length > 1 ||
+                      !isDefaultPlacement(
+                        layer.placement,
+                        DEFAULT_BACKGROUND_PLACEMENT
+                      ));
 
-                const boxBorderClass = !layer.isBackground
-                  ? isSelected
-                    ? "ring-2 ring-accent-400 shadow-[0_0_0_1px_rgba(0,0,0,0.75)]"
-                    : "ring-1 ring-white/55 shadow-[0_0_0_1px_rgba(0,0,0,0.55)] hover:ring-accent-300/85"
-                  : showSubtleBgBox
-                    ? "ring-1 ring-accent-400/75"
-                    : "ring-0 hover:ring-1 hover:ring-ink-400/40";
+                  const boxBorderClass = !layer.isBackground
+                    ? isSelected
+                      ? "ring-2 ring-white shadow-[0_0_0_1px_#000000]"
+                      : "ring-1 ring-white/55 shadow-[0_0_0_1px_#000000] hover:ring-white"
+                    : showSubtleBgBox
+                      ? "ring-1 ring-white/75"
+                      : "ring-0 hover:ring-1 hover:ring-white/40";
 
-                const showHandles = !layer.isBackground && isSelected;
+                  const showHandles = !layer.isBackground && isSelected;
 
-                return (
-                  <div
-                    key={layer.id}
-                    data-layer-id={layer.id}
-                    onPointerDown={(e) => beginLayerDrag(layer, rect, "move", e)}
-                    style={{
-                      left: `${rect.left * 100}%`,
-                      top: `${rect.top * 100}%`,
-                      width: `${rect.width * 100}%`,
-                      height: `${rect.height * 100}%`,
-                      zIndex: idx + 1,
-                    }}
-                    className={`absolute transition-shadow ${boxBorderClass} ${isDragging ? "cursor-grabbing" : "cursor-grab"
+                  return (
+                    <div
+                      key={layer.id}
+                      data-layer-id={layer.id}
+                      onPointerDown={(e) =>
+                        beginLayerDrag(layer, rect, "move", e)
+                      }
+                      style={{
+                        left: `${rect.left * 100}%`,
+                        top: `${rect.top * 100}%`,
+                        width: `${rect.width * 100}%`,
+                        height: `${rect.height * 100}%`,
+                        zIndex: idx + 1,
+                      }}
+                      className={`absolute ${boxBorderClass} ${
+                        isDragging ? "cursor-grabbing" : "cursor-grab"
                       }`}
-                  >
-                    {showHandles && (
-                      <>
-                        {/* Floating Selected Overlay Badge */}
-                        <div className="pointer-events-none absolute -top-5 left-0 max-w-full truncate px-1.5 py-0.5 rounded bg-accent-500 text-ink-950 text-[10px] font-semibold leading-none shadow">
-                          {layer.name}
-                        </div>
+                    >
+                      {showHandles && (
+                        <>
+                          <div className="pointer-events-none absolute -top-5 left-0 max-w-full truncate px-1.5 py-0.5 bg-white text-black border border-black text-[10px] font-semibold leading-none">
+                            {layer.name}
+                          </div>
 
-                        {/* 4 Corner Proportional Resize Handles */}
-                        <div
-                          onPointerDown={(e) =>
-                            beginLayerDrag(layer, rect, "nw", e)
-                          }
-                          className="absolute -left-1.5 -top-1.5 w-3 h-3 rounded-xs bg-accent-400 border border-ink-950 shadow cursor-nwse-resize"
-                        />
-                        <div
-                          onPointerDown={(e) =>
-                            beginLayerDrag(layer, rect, "ne", e)
-                          }
-                          className="absolute -right-1.5 -top-1.5 w-3 h-3 rounded-xs bg-accent-400 border border-ink-950 shadow cursor-nesw-resize"
-                        />
-                        <div
-                          onPointerDown={(e) =>
-                            beginLayerDrag(layer, rect, "sw", e)
-                          }
-                          className="absolute -left-1.5 -bottom-1.5 w-3 h-3 rounded-xs bg-accent-400 border border-ink-950 shadow cursor-nesw-resize"
-                        />
-                        <div
-                          onPointerDown={(e) =>
-                            beginLayerDrag(layer, rect, "se", e)
-                          }
-                          className="absolute -right-1.5 -bottom-1.5 w-3 h-3 rounded-xs bg-accent-400 border border-ink-950 shadow cursor-nwse-resize"
-                        />
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                          <div
+                            onPointerDown={(e) =>
+                              beginLayerDrag(layer, rect, "nw", e)
+                            }
+                            className="absolute -left-1.5 -top-1.5 w-3 h-3 bg-white border border-black cursor-nwse-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              beginLayerDrag(layer, rect, "ne", e)
+                            }
+                            className="absolute -right-1.5 -top-1.5 w-3 h-3 bg-white border border-black cursor-nesw-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              beginLayerDrag(layer, rect, "sw", e)
+                            }
+                            className="absolute -left-1.5 -bottom-1.5 w-3 h-3 bg-white border border-black cursor-nesw-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              beginLayerDrag(layer, rect, "se", e)
+                            }
+                            className="absolute -right-1.5 -bottom-1.5 w-3 h-3 bg-white border border-black cursor-nwse-resize"
+                          />
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-          {/* Magnetic Background Margin Guides (visible ONLY while actively translating with mouse) */}
           {activeMargins && !showCropOverlay && !isComparingOriginal && (
             <div className="pointer-events-none absolute inset-0 z-30">
               {(
@@ -945,10 +854,11 @@ export function CanvasViewport({
                       top: `${activeMargins.guides.frame.top * 100}%`,
                       height: `${activeMargins.guides.frame.height * 100}%`,
                     }}
-                    className={`absolute -translate-x-1/2 ${isSnapped
-                        ? "w-[1.5px] bg-accent-400 shadow-[0_0_8px_rgba(227,3,252,0.85)]"
-                        : "w-0 border-l border-dashed border-accent-300/45"
-                      }`}
+                    className={`absolute -translate-x-1/2 ${
+                      isSnapped
+                        ? "w-[1.5px] bg-white shadow-[0_0_0_1px_#000000]"
+                        : "w-0 border-l border-dashed border-white/55"
+                    }`}
                   />
                 );
               })}
@@ -968,17 +878,17 @@ export function CanvasViewport({
                       left: `${activeMargins.guides.frame.left * 100}%`,
                       width: `${activeMargins.guides.frame.width * 100}%`,
                     }}
-                    className={`absolute -translate-y-1/2 ${isSnapped
-                        ? "h-[1.5px] bg-accent-400 shadow-[0_0_8px_rgba(227,3,252,0.85)]"
-                        : "h-0 border-t border-dashed border-accent-300/45"
-                      }`}
+                    className={`absolute -translate-y-1/2 ${
+                      isSnapped
+                        ? "h-[1.5px] bg-white shadow-[0_0_0_1px_#000000]"
+                        : "h-0 border-t border-dashed border-white/55"
+                    }`}
                   />
                 );
               })}
             </div>
           )}
 
-          {/* Interactive Crop Box or Free-Crop Pen Overlay scoped to Selected Layer */}
           {showCropOverlay && selectedLayer && cropHostRect && (
             <div
               className="absolute z-20"
@@ -1008,7 +918,6 @@ export function CanvasViewport({
             </div>
           )}
 
-          {/* Curves Targeted Tone Eyedropper Surface (scoped to selected visible layer) */}
           {isCurvesEyedropperActive &&
             !showCropOverlay &&
             !isComparingOriginal &&
@@ -1030,168 +939,122 @@ export function CanvasViewport({
                   width: `${selectedLayerVisibleRect.width * 100}%`,
                   height: `${selectedLayerVisibleRect.height * 100}%`,
                 }}
-                className="absolute z-20 cursor-crosshair select-none touch-none ring-1 ring-accent-400/55"
+                className="absolute z-20 cursor-crosshair select-none touch-none ring-1 ring-white"
               />
             )}
 
-          {/* Before / After Compare Pill */}
           {isComparingOriginal && (
-            <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-ink-950/85 backdrop-blur-sm border border-accent-500/40 text-[11px] font-semibold uppercase tracking-wider text-accent-300 shadow-lg">
-              Original (Unedited)
+            <div className="absolute top-3 left-3 z-20 px-2.5 py-1 bg-black/90 border border-ink-600 text-[11px] font-medium text-white">
+              Original
             </div>
           )}
         </div>
       </div>
 
-      {/* Sampled Eyedropper Swatch Readout (bottom-left corner, only while sampling with Curves Eyedropper) */}
       {isCurvesEyedropperActive && eyedropperHoverTone && !isMoveDragging && (
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink-950/90 backdrop-blur-md border border-accent-500/40 text-[11px] font-mono text-ink-200 shadow-lg shadow-black/50"
+          className="pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1.5 retro-window text-[11px] font-mono tabular-nums text-ink-100"
         >
           <span
-            className="w-3.5 h-3.5 rounded-sm border border-white/25 shrink-0"
+            className="w-3.5 h-3.5 border border-ink-600 shrink-0"
             style={{
               backgroundColor: `rgb(${eyedropperHoverTone.r8}, ${eyedropperHoverTone.g8}, ${eyedropperHoverTone.b8})`,
             }}
           />
-          <span className="tabular-nums">
-            RGB {eyedropperHoverTone.r8} · {eyedropperHoverTone.g8} ·{" "}
-            {eyedropperHoverTone.b8}
+          <span>
+            RGB({eyedropperHoverTone.r8}, {eyedropperHoverTone.g8},{" "}
+            {eyedropperHoverTone.b8})
           </span>
         </div>
       )}
 
-      {/* Contextual Shift hint (bottom-left corner, only while moving a layer) */}
       <div
         role="status"
         aria-live="polite"
         aria-hidden={!isMoveDragging}
-        className={`pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-ink-950/80 backdrop-blur-sm border text-[11px] font-medium shadow-md shadow-black/40 transition-opacity duration-150 ${isMoveDragging ? "opacity-100" : "opacity-0"
-          } ${isShiftHeld
-            ? "border-accent-500/50 text-accent-300"
-            : "border-ink-800 text-ink-300"
-          }`}
+        className={`pointer-events-none absolute bottom-14 sm:bottom-3 left-3 z-30 flex items-center gap-2 px-2.5 py-1.5 retro-window text-[11px] transition-opacity duration-150 ${
+          isMoveDragging ? "opacity-100" : "opacity-0"
+        } ${isShiftHeld ? "text-white" : "text-ink-300"}`}
       >
         <kbd
-          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none ${isShiftHeld
-              ? "bg-accent-500/20 border-accent-500/50 text-accent-200"
-              : "bg-ink-900 border-ink-700 text-ink-400"
-            }`}
+          className={`px-1.5 py-0.5 border text-[10px] font-mono font-medium leading-none ${
+            isShiftHeld
+              ? "bg-white border-white text-black"
+              : "bg-[#181818] border-ink-700 text-ink-300"
+          }`}
         >
-          ⇧ Shift
+          Shift
         </kbd>
         <span>
           {isShiftHeld
-            ? "Margins and Alignment Enabled"
-            : "Press Shift for Margins and Alignment"}
+            ? "Snapping to margins and center"
+            : "Hold Shift to snap to margins"}
         </span>
       </div>
 
-      {/* Bottom Floating Viewport HUD */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl bg-ink-900/90 backdrop-blur-md border border-ink-800 shadow-lg text-xs text-ink-300">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 retro-window text-xs">
         <button
           type="button"
-          onClick={() => stepZoom(-0.25)}
+          onClick={() => onStepZoom(-0.25)}
           title="Zoom out"
-          className="p-1.5 rounded-lg hover:bg-ink-800 text-ink-400 hover:text-ink-100 transition-colors cursor-pointer"
+          className="retro-btn p-1.5 cursor-pointer"
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
 
         <button
           type="button"
-          onClick={() => setZoomScale("fit")}
+          onClick={() => onSetZoomScale("fit")}
           title="Fit image to viewport"
-          className={`px-2 py-1 rounded-lg font-mono text-[11px] transition-colors cursor-pointer ${zoomScale === "fit"
-              ? "bg-ink-800 text-accent-400 font-semibold"
-              : "hover:bg-ink-800 text-ink-300"
-            }`}
+          className={`px-2 py-1 text-[11px] font-mono tabular-nums cursor-pointer ${
+            zoomScale === "fit" ? "retro-btn-active font-semibold" : "retro-btn"
+          }`}
         >
           {zoomScale === "fit" ? "FIT" : `${Math.round(zoomScale * 100)}%`}
         </button>
 
         <button
           type="button"
-          onClick={() => setZoomScale(1)}
-          title="1:1 Preview Pixels"
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${zoomScale === 1
-              ? "bg-ink-800 text-accent-400"
-              : "hover:bg-ink-800 text-ink-400 hover:text-ink-100"
-            }`}
+          onClick={() => onSetZoomScale(1)}
+          title="Actual preview pixels (100%)"
+          className={`p-1.5 cursor-pointer ${
+            zoomScale === 1 ? "retro-btn-active" : "retro-btn"
+          }`}
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
         <button
           type="button"
-          onClick={() => stepZoom(0.25)}
+          onClick={() => onStepZoom(0.25)}
           title="Zoom in"
-          className="p-1.5 rounded-lg hover:bg-ink-800 text-ink-400 hover:text-ink-100 transition-colors cursor-pointer"
+          className="retro-btn p-1.5 cursor-pointer"
         >
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
 
-        <span className="mx-1.5 h-3.5 w-px bg-ink-800" />
-        <span className="px-1.5 text-[11px] font-mono text-ink-500">
-          Preview {canvasWidth}×{canvasHeight}
+        <span className="px-2 py-1 text-[11px] font-mono tabular-nums text-ink-400">
+          {canvasWidth}×{canvasHeight}
         </span>
       </div>
 
-      {/* Bottom-Right Space Saved HUD (visible when Dithering / Halftone / Pixel Scale is active) */}
-      {activeStylizedLayer && compressionStats && (
-        <div
-          role="status"
-          aria-live="polite"
-          title={`Estimated full-resolution compression (${stylizedFullWidth}×${stylizedFullHeight}): ${formatByteSize(
-            compressionStats.originalBytes
-          )} raw RGB → ${formatByteSize(
-            compressionStats.compressedBytes
-          )} (${compressionStats.detailLabel})`}
-          className={`absolute bottom-14 sm:bottom-3 right-3 z-20 flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-ink-900/92 backdrop-blur-md border border-accent-500/35 shadow-lg shadow-black/50 transition-opacity ${isComparingOriginal ? "opacity-55" : "opacity-100"
-            }`}
-        >
-          <div className="w-7 h-7 rounded-lg bg-accent-500/15 border border-accent-500/30 flex items-center justify-center shrink-0">
-            <TrendingDown className="w-3.5 h-3.5 text-accent-400" />
-          </div>
-
-          <div className="min-w-0 leading-tight">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-ink-100">
-                Saved {formatByteSize(compressionStats.savedBytes)}
-              </span>
-              <span className="px-1.5 py-0.5 rounded-md bg-accent-500/20 border border-accent-500/35 font-mono text-[10px] font-semibold text-accent-300 tabular-nums">
-                −{compressionStats.savedPercent.toFixed(1)}%
-              </span>
-            </div>
-            <div className="mt-0.5 text-[10px] font-mono text-ink-400 tabular-nums truncate max-w-60">
-              {layers.length > 1 ? `${activeStylizedLayer.name} · ` : ""}
-              {formatByteSize(compressionStats.originalBytes)} →{" "}
-              {formatByteSize(compressionStats.compressedBytes)} ·{" "}
-              {compressionStats.detailLabel}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Loading Spinner Overlay */}
       {(isLoadingImage || isAddingLayer) && (
-        <div className="absolute inset-0 bg-ink-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-30">
-          <Loader2 className="w-8 h-8 text-accent-400 animate-spin" />
-          <span className="text-sm font-medium text-ink-200">
-            {isAddingLayer
-              ? "Adding overlay image layer..."
-              : "Building Linear-RGB WASM Cache..."}
-          </span>
+        <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 z-30">
+          <div className="retro-window px-4 py-3 flex items-center gap-2.5 text-xs text-ink-100">
+            <Loader2 className="w-4 h-4 text-white animate-spin shrink-0" />
+            <span>
+              {isAddingLayer ? "Adding overlay layer..." : "Loading image..."}
+            </span>
+          </div>
         </div>
       )}
 
-      {/* Drag & Drop Overlay Image */}
       {isDragOverlay && (
-        <div className="absolute inset-3 rounded-2xl border-2 border-dashed border-accent-400 bg-ink-950/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 z-40 pointer-events-none">
-          <Upload className="w-8 h-8 text-accent-400" />
-          <span className="text-sm font-semibold text-ink-100">
+        <div className="absolute inset-3 border border-dashed border-white bg-black/80 flex flex-col items-center justify-center gap-2 z-40 pointer-events-none">
+          <Upload className="w-6 h-6 text-white" />
+          <span className="text-xs font-medium text-white">
             Drop image to add as overlay layer
           </span>
         </div>

@@ -154,8 +154,6 @@ export function PenCropOverlay({
   const points = crop.freeCropPoints;
   const isClosed = crop.freeCropClosed && points.length >= 3;
 
-  // Keyboard shortcuts while Pen Tool overlay is active:
-  // Enter = close shape (>= 3 pts), Backspace = undo last unclosed point, Escape = clear draft points
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -212,7 +210,6 @@ export function PenCropOverlay({
     const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
     const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
 
-    // 1. Drawing mode: add points or close polygon
     if (!isClosed) {
       if (e.detail >= 2 && points.length >= 3) {
         onChangeFreeCrop({ freeCropClosed: true });
@@ -241,7 +238,6 @@ export function PenCropOverlay({
       return;
     }
 
-    // 2. Closed polygon mode: check if clicking near an edge to insert & drag a new point
     const closestEdge = findClosestPolygonEdge(
       e.clientX,
       e.clientY,
@@ -273,7 +269,6 @@ export function PenCropOverlay({
       return;
     }
 
-    // 3. Closed polygon mode: drag inside shape to translate the entire polygon
     if (isPointInPolygon({ x: nx, y: ny }, points)) {
       let minX = 1;
       let maxX = 0;
@@ -312,7 +307,6 @@ export function PenCropOverlay({
     e.preventDefault();
     e.stopPropagation();
 
-    // Alt + Click deletes vertex if closed shape has > 3 vertices
     if (e.altKey && isClosed && points.length > 3) {
       const next = points.filter((_, idx) => idx !== index);
       onChangeFreeCrop({ freeCropPoints: next });
@@ -396,7 +390,6 @@ export function PenCropOverlay({
       return;
     }
 
-    // Update live rubber-band cursor preview while drawing an open path
     if (!isClosed) {
       const container = overlayRef.current;
       if (!container) return;
@@ -430,7 +423,6 @@ export function PenCropOverlay({
       overlayRef.current.releasePointerCapture(e.pointerId);
     }
 
-    // Clicking the first anchor without dragging closes the polygon
     if (
       session.kind === "vertex" &&
       session.isFirstUnclosedVertex &&
@@ -489,7 +481,6 @@ export function PenCropOverlay({
             : "cursor-default"
       }`}
     >
-      {/* Trimmed Bounding Box Indicator when Crop-to-Shape (Inside) is active */}
       {showTrimBoundsFrame && (
         <div
           style={{
@@ -498,11 +489,10 @@ export function PenCropOverlay({
             width: `${effectiveBox.cropW * 100}%`,
             height: `${effectiveBox.cropH * 100}%`,
           }}
-          className="pointer-events-none absolute border border-dashed border-white/45"
+          className="pointer-events-none absolute border border-dashed border-white/60"
         />
       )}
 
-      {/* Vector Polygon Path & Live Rubber-Band Segment */}
       <svg
         viewBox="0 0 1 1"
         preserveAspectRatio="none"
@@ -513,7 +503,7 @@ export function PenCropOverlay({
             <path
               d={svgPathD}
               fill="none"
-              stroke="rgba(0, 0, 0, 0.75)"
+              stroke="rgba(0, 0, 0, 0.85)"
               strokeWidth={3.5}
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -523,10 +513,10 @@ export function PenCropOverlay({
               d={svgPathD}
               fill={
                 !isClosed && points.length >= 3
-                  ? "rgba(227, 3, 252, 0.08)"
+                  ? "rgba(255, 255, 255, 0.10)"
                   : "none"
               }
-              stroke="#e303fc"
+              stroke="#ffffff"
               strokeWidth={1.75}
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -542,7 +532,7 @@ export function PenCropOverlay({
               y1={lastPoint.y}
               x2={previewTarget.x}
               y2={previewTarget.y}
-              stroke="rgba(0, 0, 0, 0.65)"
+              stroke="rgba(0, 0, 0, 0.75)"
               strokeWidth={2.5}
               strokeDasharray="5 4"
               vectorEffect="non-scaling-stroke"
@@ -552,7 +542,7 @@ export function PenCropOverlay({
               y1={lastPoint.y}
               x2={previewTarget.x}
               y2={previewTarget.y}
-              stroke="#f0abfc"
+              stroke="#ffffff"
               strokeWidth={1.5}
               strokeDasharray="5 4"
               vectorEffect="non-scaling-stroke"
@@ -561,7 +551,6 @@ export function PenCropOverlay({
         )}
       </svg>
 
-      {/* Interactive Vertex Anchor Handles */}
       {points.map((pt, idx) => {
         const isFirst = idx === 0;
         const canCloseOnFirst = !isClosed && isFirst && points.length >= 3;
@@ -578,9 +567,9 @@ export function PenCropOverlay({
             }
             title={
               canCloseOnFirst
-                ? "Click first point to complete shape"
+                ? "Click first point to close shape"
                 : isClosed && points.length > 3
-                  ? "Drag to move · Right-click or Alt-click to remove point"
+                  ? "Drag to move, right-click or Alt-click to remove point"
                   : "Drag to adjust point"
             }
             onPointerDown={(e) => handleVertexPointerDown(idx, e)}
@@ -589,39 +578,38 @@ export function PenCropOverlay({
               left: `${pt.x * 100}%`,
               top: `${pt.y * 100}%`,
             }}
-            className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center rounded-full transition-transform ${
+            className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center transition-transform ${
               canCloseOnFirst
                 ? "w-5 h-5 cursor-pointer"
                 : "w-4 h-4 cursor-grab active:cursor-grabbing"
-            } ${highlightClose ? "scale-125" : "hover:scale-115"}`}
+            } ${highlightClose ? "scale-125" : "hover:scale-110"}`}
           >
             <span
-              className={`block rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.85)] ${
+              className={`block border-2 shadow-[0_0_0_1px_#000000] ${
                 highlightClose
-                  ? "w-3.5 h-3.5 bg-accent-400 border-white ring-4 ring-accent-400/35"
+                  ? "w-3.5 h-3.5 bg-white border-black ring-2 ring-white"
                   : canCloseOnFirst
-                    ? "w-3 h-3 bg-ink-950 border-accent-300 ring-2 ring-accent-400/30"
+                    ? "w-3 h-3 bg-black border-white"
                     : isFirst
-                      ? "w-2.5 h-2.5 bg-accent-400 border-white"
-                      : "w-2.5 h-2.5 bg-white border-accent-500"
+                      ? "w-2.5 h-2.5 bg-black border-white"
+                      : "w-2.5 h-2.5 bg-white border-black"
               }`}
             />
           </button>
         );
       })}
 
-      {/* Floating Status / Quick Actions Pill */}
       {!isClosed ? (
         points.length === 0 ? (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-ink-950/88 border border-accent-500/40 text-[11px] font-medium text-ink-100 whitespace-nowrap shadow-lg">
-            Pen Tool: Click points on the image to draw a shape
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 retro-window text-[11px] font-medium text-ink-100 whitespace-nowrap">
+            Click points on the image to trace a shape
           </div>
         ) : (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-xl bg-ink-950/92 border border-ink-700/85 text-[11px] text-ink-200 whitespace-nowrap shadow-xl"
+            className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 retro-window text-[11px] text-ink-100 whitespace-nowrap"
           >
-            <span className="px-1 font-mono text-[10px] text-ink-400">
+            <span className="px-1 font-mono tabular-nums text-[10px] text-ink-300">
               {points.length} {points.length === 1 ? "pt" : "pts"}
             </span>
 
@@ -632,10 +620,10 @@ export function PenCropOverlay({
                   onChangeFreeCrop({ freeCropClosed: true });
                   setIsHoveringClose(false);
                 }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-accent-500 hover:bg-accent-400 text-ink-950 font-semibold text-[10px] transition-colors cursor-pointer"
+                className="retro-btn-primary inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold cursor-pointer"
               >
                 <Check className="w-3 h-3" />
-                <span>Complete Shape</span>
+                <span>Close</span>
               </button>
             )}
 
@@ -648,7 +636,7 @@ export function PenCropOverlay({
                 })
               }
               title="Undo last point (Backspace)"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-ink-800 hover:bg-ink-700 text-ink-200 text-[10px] font-medium transition-colors cursor-pointer"
+              className="retro-btn inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium cursor-pointer"
             >
               <RotateCcw className="w-2.5 h-2.5" />
               <span>Undo</span>
@@ -663,7 +651,7 @@ export function PenCropOverlay({
                 })
               }
               title="Clear points (Esc)"
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-ink-800 hover:bg-red-950/80 hover:text-red-200 text-ink-300 text-[10px] font-medium transition-colors cursor-pointer"
+              className="retro-btn inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] font-medium cursor-pointer"
             >
               <X className="w-2.5 h-2.5" />
               <span>Clear</span>
@@ -671,8 +659,7 @@ export function PenCropOverlay({
           </div>
         )
       ) : (
-        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-ink-950/88 border border-ink-700/80 text-[10px] font-mono text-accent-300 whitespace-nowrap shadow">
-          {crop.freeCropMode === "inside" ? "Original (Inside)" : "Inverted (Outside)"} ·{" "}
+        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-black/90 border border-ink-600 text-[10px] font-mono tabular-nums text-ink-100 whitespace-nowrap">
           {pixelDims.width} × {pixelDims.height} px
         </div>
       )}
