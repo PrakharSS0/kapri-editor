@@ -11,6 +11,9 @@ import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
 import type { ExportFormat } from "./types/editor";
 
+const UNEXPORTED_QUIT_MESSAGE =
+  "Project is not saved/exported, do you still want to quit?";
+
 export function App() {
   const {
     activeTab,
@@ -44,6 +47,7 @@ export function App() {
     hasStylizeEdits,
     hasCropOrTransformEdits,
     hasEdits,
+    hasUnexportedProject,
     selectedLayerHasResettableState,
     hasVisibleLayers,
     selectedLayerCroppedDimensions,
@@ -106,6 +110,29 @@ export function App() {
   useEffect(() => {
     setZoomScale("fit");
   }, [documentInfo?.id]);
+
+  // Warn via native browser popup when closing/leaving the site with an unexported project
+  useEffect(() => {
+    if (!hasUnexportedProject) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = UNEXPORTED_QUIT_MESSAGE;
+      return UNEXPORTED_QUIT_MESSAGE;
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [hasUnexportedProject]);
+
+  const handleRequestCloseDocument = () => {
+    if (hasUnexportedProject && !window.confirm(UNEXPORTED_QUIT_MESSAGE)) {
+      return;
+    }
+    void closeDocument();
+  };
 
   const stepZoom = (delta: number) => {
     setZoomScale((prev) => {
@@ -244,7 +271,7 @@ export function App() {
         onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
         onResetAll={resetAllParams}
-        onCloseDocument={closeDocument}
+        onCloseDocument={handleRequestCloseDocument}
         onOpenExport={() => setIsExportDialogOpen(true)}
         onQuickExport={handleQuickExport}
         onSelectTab={setActiveTab}

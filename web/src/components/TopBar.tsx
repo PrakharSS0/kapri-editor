@@ -396,7 +396,14 @@ export function TopBar({
       />
 
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-2 pr-2.5 border-r border-ink-800 shrink-0">
+        <a
+          href="https://github.com/PrakharSS0/kapri-editor"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open Kapri Editor on GitHub"
+          aria-label="Open Kapri Editor GitHub repository"
+          className="flex items-center gap-2 pr-2.5 border-r border-ink-800 shrink-0 hover:opacity-80 transition-opacity cursor-pointer"
+        >
           <img
             src={logo}
             alt="Kapri logo"
@@ -407,7 +414,7 @@ export function TopBar({
           <span className="text-xs font-semibold tracking-tight text-white">
             Kapri
           </span>
-        </div>
+        </a>
 
         <nav
           ref={menuBarRef}
