@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Loader2, Maximize2, Upload, ZoomIn, ZoomOut } from "lucide-react";
+import { ContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { CropOverlay } from "./CropOverlay";
 import { PenCropOverlay } from "./PenCropOverlay";
 import {
@@ -89,10 +91,16 @@ interface CanvasViewportProps {
   isComparingOriginal: boolean;
   isLoadingImage: boolean;
   isAddingLayer: boolean;
+  hasClipboardLayer: boolean;
   zoomScale: number | "fit";
   onSetZoomScale: (zoom: number | "fit") => void;
   onStepZoom: (delta: number) => void;
   onSelectLayer: (layerId: string) => void;
+  onCopyLayer: (layerId: string) => void;
+  onCutLayer: (layerId: string) => void;
+  onPasteLayer: () => void;
+  onDuplicateLayer: (layerId: string) => void;
+  onRemoveLayer: (layerId: string) => void;
   onUpdateLayerPlacement: (layerId: string, placement: LayerPlacement) => void;
   onChangeCropBox: (
     box: Pick<CropParamsData, "cropX" | "cropY" | "cropW" | "cropH">
@@ -136,10 +144,16 @@ export function CanvasViewport({
   isComparingOriginal,
   isLoadingImage,
   isAddingLayer,
+  hasClipboardLayer,
   zoomScale,
   onSetZoomScale,
   onStepZoom,
   onSelectLayer,
+  onCopyLayer,
+  onCutLayer,
+  onPasteLayer,
+  onDuplicateLayer,
+  onRemoveLayer,
   onUpdateLayerPlacement,
   onChangeCropBox,
   onChangeFreeCrop,
@@ -163,6 +177,11 @@ export function CanvasViewport({
     isMainThreadWasmCompositorReady()
   );
   const [isDragOverlay, setIsDragOverlay] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    layerId: string | null;
+  } | null>(null);
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
   const [isMoveDragging, setIsMoveDragging] = useState(false);
   const [isShiftHeld, setIsShiftHeld] = useState(false);
@@ -745,6 +764,14 @@ export function CanvasViewport({
                 onPointerMove={handleLayerPointerMove}
                 onPointerUp={endLayerDrag}
                 onPointerCancel={endLayerDrag}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    layerId: selectedLayer?.id ?? null,
+                  });
+                }}
                 className="absolute inset-0 z-10 select-none touch-none"
               >
                 {layers.map((layer, idx) => {
@@ -787,6 +814,16 @@ export function CanvasViewport({
                       onPointerDown={(e) =>
                         beginLayerDrag(layer, rect, "move", e)
                       }
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectLayer(layer.id);
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          layerId: layer.id,
+                        });
+                      }}
                       style={{
                         left: `${rect.left * 100}%`,
                         top: `${rect.top * 100}%`,
@@ -1059,6 +1096,64 @@ export function CanvasViewport({
           </span>
         </div>
       )}
+
+      {contextMenu &&
+        typeof document !== "undefined" &&
+        (() => {
+          const targetLayer = contextMenu.layerId
+            ? layers.find((l) => l.id === contextMenu.layerId) ?? selectedLayer
+            : selectedLayer;
+          const busy = isLoadingImage || isAddingLayer;
+          const entries: ContextMenuEntry[] = [
+            {
+              kind: "item",
+              label: "Cut",
+              shortcut: "Ctrl+X",
+              disabled: busy || !targetLayer || targetLayer.isBackground,
+              onSelect: () => targetLayer && onCutLayer(targetLayer.id),
+            },
+            {
+              kind: "item",
+              label: "Copy",
+              shortcut: "Ctrl+C",
+              disabled: isLoadingImage || !targetLayer,
+              onSelect: () => targetLayer && onCopyLayer(targetLayer.id),
+            },
+            {
+              kind: "item",
+              label: "Paste",
+              shortcut: "Ctrl+V",
+              disabled: busy || !hasClipboardLayer,
+              onSelect: onPasteLayer,
+            },
+            {
+              kind: "item",
+              label: "Duplicate Layer",
+              shortcut: "Ctrl+D",
+              disabled: busy || !targetLayer,
+              onSelect: () => targetLayer && onDuplicateLayer(targetLayer.id),
+            },
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "Delete Layer",
+              shortcut: "Backspace",
+              danger: true,
+              disabled: busy || !targetLayer || targetLayer.isBackground,
+              onSelect: () => targetLayer && onRemoveLayer(targetLayer.id),
+            },
+          ];
+          return createPortal(
+            <ContextMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              entries={entries}
+              ariaLabel="Canvas context menu"
+              onClose={() => setContextMenu(null)}
+            />,
+            document.body
+          );
+        })()}
     </div>
   );
 }

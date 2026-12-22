@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CopyPlus,
   Eye,
   EyeOff,
   ImagePlus,
@@ -23,6 +24,10 @@ import {
   getBlendModeOption,
   type BlendMode,
 } from "../types/blend";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+} from "./ContextMenu";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
   computeInitialOverlayPlacement,
@@ -40,12 +45,17 @@ interface LayersSidebarProps {
   previewBlendMode: { layerId: string; mode: BlendMode } | null;
   disabled: boolean;
   isAddingLayer: boolean;
+  hasClipboardLayer: boolean;
   onAddOverlayImage: (file: File) => void;
   onSelectLayer: (layerId: string) => void;
   onToggleVisibility: (layerId: string) => void;
   onMoveLayerUp: (layerId: string) => void;
   onMoveLayerDown: (layerId: string) => void;
   onRemoveLayer: (layerId: string) => void;
+  onCopyLayer: (layerId: string) => void;
+  onCutLayer: (layerId: string) => void;
+  onPasteLayer: () => void;
+  onDuplicateLayer: (layerId: string) => void;
   onResetLayerPlacement: (layerId: string) => void;
   onUpdateLayerOpacity: (layerId: string, opacity: number) => void;
   onUpdateLayerBlendMode: (layerId: string, blendMode: BlendMode) => void;
@@ -120,12 +130,17 @@ export function LayersSidebar({
   previewBlendMode,
   disabled,
   isAddingLayer,
+  hasClipboardLayer,
   onAddOverlayImage,
   onSelectLayer,
   onToggleVisibility,
   onMoveLayerUp,
   onMoveLayerDown,
   onRemoveLayer,
+  onCopyLayer,
+  onCutLayer,
+  onPasteLayer,
+  onDuplicateLayer,
   onResetLayerPlacement,
   onUpdateLayerOpacity,
   onUpdateLayerBlendMode,
@@ -137,6 +152,11 @@ export function LayersSidebar({
 
   const [isBlendMenuOpen, setIsBlendMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<DropdownAnchorRect | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    layerId: string;
+  } | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -351,20 +371,34 @@ export function LayersSidebar({
           className="hidden"
         />
 
-        <button
-          type="button"
-          disabled={disabled || isAddingLayer}
-          onClick={() => addInputRef.current?.click()}
-          title="Add an overlay image layer"
-          className="retro-btn inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        >
-          {isAddingLayer ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <ImagePlus className="w-3 h-3" />
-          )}
-          <span>Add Layer</span>
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={disabled || isAddingLayer || !selectedLayer}
+            onClick={() => selectedLayer && onDuplicateLayer(selectedLayer.id)}
+            title="Duplicate selected layer (Ctrl+D)"
+            aria-label="Duplicate selected layer"
+            className="retro-btn inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          >
+            <CopyPlus className="w-3 h-3" />
+            <span>Duplicate</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled || isAddingLayer}
+            onClick={() => addInputRef.current?.click()}
+            title="Add an overlay image layer"
+            className="retro-btn inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          >
+            {isAddingLayer ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <ImagePlus className="w-3 h-3" />
+            )}
+            <span>Add</span>
+          </button>
+        </div>
       </div>
 
       {selectedLayer && (
@@ -616,6 +650,12 @@ export function LayersSidebar({
               role="button"
               tabIndex={0}
               onClick={() => onSelectLayer(layer.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectLayer(layer.id);
+                setContextMenu({ x: e.clientX, y: e.clientY, layerId: layer.id });
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
@@ -769,6 +809,79 @@ export function LayersSidebar({
           )}
         </div>
       )}
+      {contextMenu &&
+        typeof document !== "undefined" &&
+        (() => {
+          const stackIndex = layers.findIndex(
+            (l) => l.id === contextMenu.layerId
+          );
+          const targetLayer = stackIndex !== -1 ? layers[stackIndex] : null;
+          if (!targetLayer) return null;
+          const isTop = stackIndex === layers.length - 1;
+          const isBottom = stackIndex === 0;
+          const entries: ContextMenuEntry[] = [
+            {
+              kind: "item",
+              label: "Cut",
+              shortcut: "Ctrl+X",
+              disabled: disabled || isAddingLayer || targetLayer.isBackground,
+              onSelect: () => onCutLayer(targetLayer.id),
+            },
+            {
+              kind: "item",
+              label: "Copy",
+              shortcut: "Ctrl+C",
+              disabled: disabled,
+              onSelect: () => onCopyLayer(targetLayer.id),
+            },
+            {
+              kind: "item",
+              label: "Paste",
+              shortcut: "Ctrl+V",
+              disabled: disabled || isAddingLayer || !hasClipboardLayer,
+              onSelect: onPasteLayer,
+            },
+            {
+              kind: "item",
+              label: "Duplicate Layer",
+              shortcut: "Ctrl+D",
+              disabled: disabled || isAddingLayer,
+              onSelect: () => onDuplicateLayer(targetLayer.id),
+            },
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "Move Layer Up",
+              disabled: disabled || isTop,
+              onSelect: () => onMoveLayerUp(targetLayer.id),
+            },
+            {
+              kind: "item",
+              label: "Move Layer Down",
+              disabled: disabled || isBottom,
+              onSelect: () => onMoveLayerDown(targetLayer.id),
+            },
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "Delete Layer",
+              shortcut: "Backspace",
+              danger: true,
+              disabled: disabled || targetLayer.isBackground,
+              onSelect: () => onRemoveLayer(targetLayer.id),
+            },
+          ];
+          return createPortal(
+            <ContextMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              entries={entries}
+              ariaLabel="Layer context menu"
+              onClose={() => setContextMenu(null)}
+            />,
+            document.body
+          );
+        })()}
     </aside>
   );
 }

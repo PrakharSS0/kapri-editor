@@ -13,7 +13,7 @@ import type { CropToolMode } from "../types/crop";
 import type { ExportFormat, ImageMetadata, InspectorTab } from "../types/editor";
 import type { HelpSection } from "./HelpDialog";
 
-type TopMenuId = "file" | "view" | "tools" | "export" | "help";
+type TopMenuId = "file" | "edit" | "view" | "tools" | "export" | "help";
 
 interface TopBarProps {
   metadata: ImageMetadata | null;
@@ -27,6 +27,8 @@ interface TopBarProps {
   isAddingLayer: boolean;
   isExporting: boolean;
   isSessionSaved: boolean;
+  hasClipboardLayer: boolean;
+  isSelectedLayerBackground: boolean;
   activeTab: InspectorTab;
   cropTool: CropToolMode;
   isCurvesEyedropperActive: boolean;
@@ -43,6 +45,10 @@ interface TopBarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  onCopyLayer: () => void;
+  onCutLayer: () => void;
+  onPasteLayer: () => void;
+  onDuplicateLayer: () => void;
   onOpenExport: () => void;
   onQuickExport: (format: ExportFormat) => void;
   onSelectTab: (tab: InspectorTab) => void;
@@ -73,6 +79,7 @@ type MenuEntry = MenuActionItem | MenuDividerItem;
 
 const MENU_TABS: { id: TopMenuId; label: string }[] = [
   { id: "file", label: "File" },
+  { id: "edit", label: "Edit" },
   { id: "view", label: "View" },
   { id: "tools", label: "Tools" },
   { id: "export", label: "Export" },
@@ -91,6 +98,8 @@ export function TopBar({
   isAddingLayer,
   isExporting,
   isSessionSaved,
+  hasClipboardLayer,
+  isSelectedLayerBackground,
   activeTab,
   cropTool,
   isCurvesEyedropperActive,
@@ -107,6 +116,10 @@ export function TopBar({
   canRedo,
   onUndo,
   onRedo,
+  onCopyLayer,
+  onCutLayer,
+  onPasteLayer,
+  onDuplicateLayer,
   onOpenExport,
   onQuickExport,
   onSelectTab,
@@ -208,6 +221,53 @@ export function TopBar({
             label: "Close Project",
             disabled: !hasDoc || isBusy,
             onSelect: onCloseDocument,
+          },
+        ];
+
+      case "edit":
+        return [
+          {
+            kind: "item",
+            label: "Undo",
+            shortcut: "Ctrl+Z",
+            disabled: !canUndo,
+            onSelect: onUndo,
+          },
+          {
+            kind: "item",
+            label: "Redo",
+            shortcut: "Ctrl+Shift+Z",
+            disabled: !canRedo,
+            onSelect: onRedo,
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Cut Layer",
+            shortcut: "Ctrl+X",
+            disabled: !hasDoc || isBusy || isSelectedLayerBackground,
+            onSelect: onCutLayer,
+          },
+          {
+            kind: "item",
+            label: "Copy Layer",
+            shortcut: "Ctrl+C",
+            disabled: !hasDoc || isLoadingImage || isExporting,
+            onSelect: onCopyLayer,
+          },
+          {
+            kind: "item",
+            label: "Paste Layer",
+            shortcut: "Ctrl+V",
+            disabled: !hasDoc || isBusy || !hasClipboardLayer,
+            onSelect: onPasteLayer,
+          },
+          {
+            kind: "item",
+            label: "Duplicate Layer",
+            shortcut: "Ctrl+D",
+            disabled: !hasDoc || isBusy,
+            onSelect: onDuplicateLayer,
           },
         ];
 

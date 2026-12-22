@@ -50,6 +50,7 @@ export function App() {
     hasUnexportedProject,
     selectedLayerHasResettableState,
     hasVisibleLayers,
+    hasClipboardLayer,
     selectedLayerCroppedDimensions,
     exportDimensions,
     showInteractiveCropOverlay,
@@ -76,6 +77,10 @@ export function App() {
     moveLayerUp,
     moveLayerDown,
     removeLayer,
+    copyLayer,
+    cutLayer,
+    pasteLayer,
+    duplicateLayer,
     updateLayerPlacement,
     resetLayerPlacement,
     updateLayerOpacity,
@@ -251,6 +256,70 @@ export function App() {
     redo,
   ]);
 
+  // Keyboard shortcuts: Ctrl/Cmd+C (Copy), Ctrl/Cmd+X (Cut), Ctrl/Cmd+V (Paste), Ctrl/Cmd+D (Duplicate)
+  useEffect(() => {
+    const handleClipboardKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== "c" && key !== "x" && key !== "v" && key !== "d") return;
+
+      // Preserve native clipboard actions inside editable text fields
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        if (target.isContentEditable || target.tagName === "TEXTAREA") return;
+        if (target.tagName === "INPUT") {
+          const type = (target as HTMLInputElement).type;
+          const nonText = ["range", "checkbox", "radio", "button", "color", "file"];
+          if (!nonText.includes(type)) return;
+        }
+      }
+
+      if (
+        !documentInfo ||
+        isLoadingImage ||
+        isExporting ||
+        isExportDialogOpen ||
+        helpSection !== null
+      ) {
+        return;
+      }
+
+      if (key === "c") {
+        if (!selectedLayer) return;
+        e.preventDefault();
+        copyLayer(selectedLayer.id);
+      } else if (key === "x") {
+        if (isAddingLayer || !selectedLayer || selectedLayer.isBackground) return;
+        e.preventDefault();
+        cutLayer(selectedLayer.id);
+      } else if (key === "v") {
+        if (isAddingLayer || !hasClipboardLayer) return;
+        e.preventDefault();
+        pasteLayer();
+      } else if (key === "d") {
+        if (isAddingLayer || !selectedLayer) return;
+        e.preventDefault();
+        duplicateLayer(selectedLayer.id);
+      }
+    };
+
+    window.addEventListener("keydown", handleClipboardKey);
+    return () => window.removeEventListener("keydown", handleClipboardKey);
+  }, [
+    documentInfo,
+    selectedLayer,
+    hasClipboardLayer,
+    isLoadingImage,
+    isAddingLayer,
+    isExporting,
+    isExportDialogOpen,
+    helpSection,
+    copyLayer,
+    cutLayer,
+    pasteLayer,
+    duplicateLayer,
+  ]);
+
   // Keyboard shortcut: Backspace deletes the selected OVERLAY layer (never the base image)
   useEffect(() => {
     const handleDeleteKey = (e: KeyboardEvent) => {
@@ -314,6 +383,8 @@ export function App() {
         isAddingLayer={isAddingLayer}
         isExporting={isExporting}
         isSessionSaved={isSessionSaved}
+        hasClipboardLayer={hasClipboardLayer}
+        isSelectedLayerBackground={selectedLayer?.isBackground ?? true}
         activeTab={activeTab}
         cropTool={cropTool}
         isCurvesEyedropperActive={isCurvesEyedropperActive}
@@ -330,6 +401,10 @@ export function App() {
         canRedo={canRedo && !isLoadingImage && !isAddingLayer && !isExporting}
         onUndo={undo}
         onRedo={redo}
+        onCopyLayer={() => copyLayer()}
+        onCutLayer={() => cutLayer()}
+        onPasteLayer={pasteLayer}
+        onDuplicateLayer={() => duplicateLayer()}
         onOpenExport={() => setIsExportDialogOpen(true)}
         onQuickExport={handleQuickExport}
         onSelectTab={setActiveTab}
@@ -373,12 +448,17 @@ export function App() {
               previewBlendMode={previewBlendMode}
               disabled={isLoadingImage || isExporting}
               isAddingLayer={isAddingLayer}
+              hasClipboardLayer={hasClipboardLayer}
               onAddOverlayImage={addOverlayImage}
               onSelectLayer={selectLayer}
               onToggleVisibility={toggleLayerVisibility}
               onMoveLayerUp={moveLayerUp}
               onMoveLayerDown={moveLayerDown}
               onRemoveLayer={removeLayer}
+              onCopyLayer={copyLayer}
+              onCutLayer={cutLayer}
+              onPasteLayer={pasteLayer}
+              onDuplicateLayer={duplicateLayer}
               onResetLayerPlacement={resetLayerPlacement}
               onUpdateLayerOpacity={updateLayerOpacity}
               onUpdateLayerBlendMode={updateLayerBlendMode}
@@ -403,10 +483,16 @@ export function App() {
             isComparingOriginal={isComparingOriginal}
             isLoadingImage={isLoadingImage}
             isAddingLayer={isAddingLayer}
+            hasClipboardLayer={hasClipboardLayer}
             zoomScale={zoomScale}
             onSetZoomScale={setZoomScale}
             onStepZoom={stepZoom}
             onSelectLayer={selectLayer}
+            onCopyLayer={copyLayer}
+            onCutLayer={cutLayer}
+            onPasteLayer={pasteLayer}
+            onDuplicateLayer={duplicateLayer}
+            onRemoveLayer={removeLayer}
             onUpdateLayerPlacement={updateLayerPlacement}
             onChangeCropBox={updateCropBox}
             onChangeFreeCrop={updateFreeCrop}

@@ -10,6 +10,13 @@ interface HelpDialogProps {
 }
 
 const SHORTCUT_ROWS: { keys: string; action: string }[] = [
+  { keys: "Ctrl + Z", action: "Undo last edit or layer change" },
+  { keys: "Ctrl + Shift + Z / Ctrl + Y", action: "Redo undone change" },
+  { keys: "Ctrl + X", action: "Cut selected overlay layer" },
+  { keys: "Ctrl + C", action: "Copy selected layer or object" },
+  { keys: "Ctrl + V", action: "Paste copied or cut layer" },
+  { keys: "Ctrl + D", action: "Duplicate selected layer" },
+  { keys: "Right-click layer / canvas", action: "Open Cut, Copy, Paste, and Duplicate menu" },
   { keys: "Hold \\", action: "Compare active edits against original image" },
   { keys: "Shift + Drag", action: "Snap layer movement to margins and center guides" },
   { keys: "Backspace", action: "Delete selected overlay layer" },

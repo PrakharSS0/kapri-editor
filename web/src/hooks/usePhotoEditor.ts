@@ -9,7 +9,9 @@ import {
   sameLayersAsSnapshot,
   sameRenderInputs,
   snapshotDoc,
+  snapshotLayer,
   type DocSnapshot,
+  type LayerEditSnapshot,
 } from "../engine/history";
 
 /** Max undo steps kept (each step is a handful of shared object references, no pixels). */
@@ -21,6 +23,7 @@ const KEY_COALESCE_MS = 350;
 import {
   clearPersistedSession,
   deleteLayerAsset,
+  loadLayerAsset,
   loadPersistedSession,
   pruneLayerAssetsExcept,
   resetAndSaveBackgroundAsset,
@@ -151,6 +154,31 @@ function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
   return true;
 }
 
+interface LayerClipboardEntry {
+  sourceLayerId: string;
+  snapshot: LayerEditSnapshot;
+  kpimContainer: ArrayBuffer | null;
+  originalPreview: LayerState["originalPreview"];
+  editedPreview: LayerState["editedPreview"];
+  curvesHistogram: LayerState["curvesHistogram"];
+  preCurveProbe: LayerState["preCurveProbe"];
+  wasCut: boolean;
+  pasteCount: number;
+}
+
+const CLONE_OFFSET_STEP = 0.025;
+
+function makeDuplicateLayerName(rawName: string): string {
+  const trimmed = rawName.trim() || "Layer";
+  const numbered = /^(.*)\s+Copy(?:\s+(\d+))?$/i.exec(trimmed);
+  if (numbered) {
+    const base = numbered[1].trim() || "Layer";
+    const nextNum = numbered[2] ? Number(numbered[2]) + 1 : 2;
+    return `${base} Copy ${nextNum}`;
+  }
+  return `${trimmed} Copy`;
+}
+
 function defaultPlacementForLayer(
   layer: LayerState,
   doc: DocumentInfo | null
@@ -240,6 +268,7 @@ export function usePhotoEditor() {
   const [isSessionSaved, setIsSessionSaved] = useState(false);
   const [isAddingLayer, setIsAddingLayer] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [hasClipboardLayer, setHasClipboardLayer] = useState(false);
   const [lastExportedSignature, setLastExportedSignature] = useState<string | null>(null);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -320,6 +349,7 @@ export function usePhotoEditor() {
   const gestureOpenRef = useRef(false);
   const isPointerDownRef = useRef(false);
   const historyTimerRef = useRef<number | null>(null);
+  const clipboardRef = useRef<LayerClipboardEntry | null>(null);
   /** Layers not in the document right now whose WASM engines are kept for undo/redo. */
   const hiddenLayersRef = useRef<Map<string, LayerState>>(new Map());
 
@@ -1351,6 +1381,298 @@ export function usePhotoEditor() {
     [dispatchLayerPreview]
   );
 
+  const cloneAndInsertLayer = useCallback(
+    async (
+      source: {
+        sourceLayerId: string;
+        snapshot: LayerEditSnapshot;
+        kpimContainer?: ArrayBuffer | null;
+        originalPreview: LayerState["originalPreview"];
+        editedPreview: LayerState["editedPreview"];
+        curvesHistogram: LayerState["curvesHistogram"];
+        preCurveProbe: LayerState["preCurveProbe"];
+      },
+      options?: {
+        insertAfterId?: string | null;
+        offsetSteps?: number;
+        preserveName?: boolean;
+      }
+    ) => {
+      const client = clientRef.current;
+      const doc = documentInfoRef.current;
+      if (!client || !doc) return;
+
+      const epoch = sessionEpochRef.current;
+      setIsAddingLayer(true);
+      setErrorMessage(null);
+
+      try {
+        // Resolve the highest-quality source bytes: cached KPIM container -> IndexedDB -> preview fallback
+        let kpimBytes: ArrayBuffer | null = source.kpimContainer
+          ? source.kpimContainer.slice(0)
+          : await loadLayerAsset(source.sourceLayerId);
+
+        let rgbaBuffer: ArrayBuffer;
+        let width: number;
+        let height: number;
+        let kpimForStorage: ArrayBuffer | null = null;
+        const mimeType = source.snapshot.metadata.mimeType || "image/png";
+        const fileName = source.snapshot.metadata.fileName || source.snapshot.name;
+
+        if (kpimBytes) {
+          kpimForStorage = kpimBytes.slice(0);
+          const unpacked = await client.unpackLayerAsset(kpimBytes);
+          if (epoch !== sessionEpochRef.current) return;
+          const file = new File([unpacked.encodedBuffer], unpacked.fileName || fileName, {
+            type: unpacked.mimeType || mimeType,
+          });
+          const decoded = await decodeImageFile(file);
+          rgbaBuffer = decoded.rgbaBuffer;
+          width = decoded.width;
+          height = decoded.height;
+        } else {
+          // Fallback when IndexedDB is unavailable (e.g., private browsing quota blocked)
+          const copy = new Uint8ClampedArray(source.originalPreview.imageData.data);
+          rgbaBuffer = copy.buffer;
+          width = source.originalPreview.width;
+          height = source.originalPreview.height;
+        }
+
+        if (epoch !== sessionEpochRef.current) return;
+
+        const newLayerId = `layer-${nextLayerCounterRef.current++}`;
+        const info = await client.loadLayer(newLayerId, rgbaBuffer, width, height, {
+          clearExisting: false,
+          maxPreviewDim: 1280,
+        });
+
+        if (epoch !== sessionEpochRef.current) {
+          client.removeLayer(newLayerId);
+          return;
+        }
+
+        if (kpimForStorage) {
+          void saveLayerAsset(newLayerId, kpimForStorage);
+        }
+
+        const origPixels = new Uint8ClampedArray(info.initialFrame.buffer);
+        const origImgData = new ImageData(
+          origPixels,
+          info.previewWidth,
+          info.previewHeight
+        );
+        const editedImgData = new ImageData(
+          new Uint8ClampedArray(source.editedPreview.imageData.data),
+          source.editedPreview.width,
+          source.editedPreview.height
+        );
+
+        const steps = options?.offsetSteps ?? 1;
+        const offset = steps * CLONE_OFFSET_STEP;
+        const nextPlacement: LayerPlacement = {
+          centerX: Math.min(1.5, Math.max(-0.5, source.snapshot.placement.centerX + offset)),
+          centerY: Math.min(1.5, Math.max(-0.5, source.snapshot.placement.centerY + offset)),
+          scale: source.snapshot.placement.scale,
+        };
+
+        const clonedCrop = cloneCropParams(source.snapshot.cropParams);
+        const newLayer: LayerState = {
+          id: newLayerId,
+          name: options?.preserveName
+            ? source.snapshot.name
+            : makeDuplicateLayerName(source.snapshot.name),
+          isBackground: false,
+          visible: true,
+          opacity: source.snapshot.opacity,
+          blendMode: source.snapshot.blendMode,
+          metadata: {
+            ...source.snapshot.metadata,
+            fullWidth: info.fullWidth,
+            fullHeight: info.fullHeight,
+            previewWidth: info.previewWidth,
+            previewHeight: info.previewHeight,
+          },
+          placement: nextPlacement,
+          params: { ...source.snapshot.params },
+          curvesParams: cloneCurvesParams(source.snapshot.curvesParams),
+          textureParams: { ...source.snapshot.textureParams },
+          stylizeParams: { ...source.snapshot.stylizeParams },
+          cropParams: clonedCrop,
+          cropPreset: source.snapshot.cropPreset,
+          customAspectRatio: source.snapshot.customAspectRatio,
+          customAspectLabel: source.snapshot.customAspectLabel,
+          originalPreview: {
+            imageData: origImgData,
+            width: info.previewWidth,
+            height: info.previewHeight,
+          },
+          editedPreview: {
+            imageData: editedImgData,
+            width: source.editedPreview.width,
+            height: source.editedPreview.height,
+          },
+          curvesHistogram: source.curvesHistogram,
+          preCurveProbe: source.preCurveProbe,
+        };
+
+        const prevSelected = getSelectedLayerSync();
+        if (
+          prevSelected &&
+          tabRef.current === "crop" &&
+          !previewCroppedRef.current &&
+          hasActiveCropBox(prevSelected.cropParams)
+        ) {
+          dispatchLayerPreview(
+            prevSelected,
+            newLayerId,
+            tabRef.current,
+            previewCroppedRef.current,
+            true
+          );
+        }
+
+        const current = layersRef.current;
+        const insertAfterIdx = options?.insertAfterId
+          ? current.findIndex((l) => l.id === options.insertAfterId)
+          : -1;
+        const nextLayers = [...current];
+        if (insertAfterIdx !== -1) {
+          nextLayers.splice(insertAfterIdx + 1, 0, newLayer);
+        } else {
+          nextLayers.push(newLayer);
+        }
+
+        layersRef.current = nextLayers;
+        selectedLayerIdRef.current = newLayerId;
+        setLayers(nextLayers);
+        setSelectedLayerId(newLayerId);
+        setPreviewBlendMode(null);
+        setIsComparingOriginal(false);
+        setLastRenderMs(info.initialFrame.renderMs);
+
+        // Render the cloned layer's exact non-destructive edit stack in WASM
+        dispatchLayerPreview(
+          newLayer,
+          newLayerId,
+          tabRef.current,
+          previewCroppedRef.current,
+          true
+        );
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : "Failed to duplicate or paste layer."
+        );
+      } finally {
+        setIsAddingLayer(false);
+      }
+    },
+    [dispatchLayerPreview, getSelectedLayerSync]
+  );
+
+  const copyLayer = useCallback(
+    (layerId?: string) => {
+      const target = layerId
+        ? layersRef.current.find((l) => l.id === layerId) ?? null
+        : getSelectedLayerSync();
+      if (!target) return;
+
+      const entry: LayerClipboardEntry = {
+        sourceLayerId: target.id,
+        snapshot: snapshotLayer(target),
+        kpimContainer: null,
+        originalPreview: target.originalPreview,
+        editedPreview: target.editedPreview,
+        curvesHistogram: target.curvesHistogram,
+        preCurveProbe: target.preCurveProbe,
+        wasCut: false,
+        pasteCount: 0,
+      };
+      clipboardRef.current = entry;
+      setHasClipboardLayer(true);
+
+      // Snapshot the lossless KPIM asset right away so Paste keeps working even if the source is deleted
+      void loadLayerAsset(target.id).then((buf) => {
+        if (buf && clipboardRef.current === entry) {
+          entry.kpimContainer = buf;
+        }
+      });
+    },
+    [getSelectedLayerSync]
+  );
+
+  const cutLayer = useCallback(
+    (layerId?: string) => {
+      const target = layerId
+        ? layersRef.current.find((l) => l.id === layerId) ?? null
+        : getSelectedLayerSync();
+      if (!target || target.isBackground) return;
+
+      const entry: LayerClipboardEntry = {
+        sourceLayerId: target.id,
+        snapshot: snapshotLayer(target),
+        kpimContainer: null,
+        originalPreview: target.originalPreview,
+        editedPreview: target.editedPreview,
+        curvesHistogram: target.curvesHistogram,
+        preCurveProbe: target.preCurveProbe,
+        wasCut: true,
+        pasteCount: 0,
+      };
+      clipboardRef.current = entry;
+      setHasClipboardLayer(true);
+
+      void loadLayerAsset(target.id).then((buf) => {
+        if (buf && clipboardRef.current === entry) {
+          entry.kpimContainer = buf;
+        }
+      });
+
+      removeLayer(target.id);
+    },
+    [getSelectedLayerSync, removeLayer]
+  );
+
+  const pasteLayer = useCallback(() => {
+    const entry = clipboardRef.current;
+    if (!entry) return;
+
+    const isFirstPasteAfterCut = entry.wasCut && entry.pasteCount === 0;
+    const offsetSteps = isFirstPasteAfterCut ? 0 : entry.pasteCount + 1;
+    entry.pasteCount += 1;
+
+    void cloneAndInsertLayer(entry, {
+      insertAfterId: null,
+      offsetSteps,
+      preserveName: isFirstPasteAfterCut,
+    });
+  }, [cloneAndInsertLayer]);
+
+  const duplicateLayer = useCallback(
+    (layerId?: string) => {
+      const target = layerId
+        ? layersRef.current.find((l) => l.id === layerId) ?? null
+        : getSelectedLayerSync();
+      if (!target) return;
+
+      void cloneAndInsertLayer(
+        {
+          sourceLayerId: target.id,
+          snapshot: snapshotLayer(target),
+          originalPreview: target.originalPreview,
+          editedPreview: target.editedPreview,
+          curvesHistogram: target.curvesHistogram,
+          preCurveProbe: target.preCurveProbe,
+        },
+        {
+          insertAfterId: target.id,
+          offsetSteps: 1,
+          preserveName: false,
+        }
+      );
+    },
+    [cloneAndInsertLayer, getSelectedLayerSync]
+  );
+
   const updateLayerPlacement = useCallback(
     (layerId: string, placement: LayerPlacement) => {
       setLayers((prev) => {
@@ -2020,6 +2342,8 @@ export function usePhotoEditor() {
     setIsComparingOriginal(false);
     setIsSessionSaved(false);
     setLastExportedSignature(null);
+    clipboardRef.current = null;
+    setHasClipboardLayer(false);
     setErrorMessage(null);
 
     await clearPersistedSession();
@@ -2061,6 +2385,7 @@ export function usePhotoEditor() {
     hasUnexportedProject,
     selectedLayerHasResettableState,
     hasVisibleLayers,
+    hasClipboardLayer,
     selectedLayerCroppedDimensions,
     exportDimensions,
     showInteractiveCropOverlay,
@@ -2087,6 +2412,10 @@ export function usePhotoEditor() {
     moveLayerUp,
     moveLayerDown,
     removeLayer,
+    copyLayer,
+    cutLayer,
+    pasteLayer,
+    duplicateLayer,
     updateLayerPlacement,
     resetLayerPlacement,
     updateLayerOpacity,

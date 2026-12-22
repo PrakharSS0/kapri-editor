@@ -148,6 +148,31 @@ export async function saveLayerAsset(
 }
 
 /**
+ * Read a single layer's persisted `"KPIM"` WASM binary image container from IndexedDB.
+ */
+export async function loadLayerAsset(
+  layerId: string
+): Promise<ArrayBuffer | null> {
+  const db = await openSessionDb();
+  if (!db) return null;
+  return new Promise<ArrayBuffer | null>((resolve) => {
+    try {
+      const tx = db.transaction([STORE_ASSETS], "readonly");
+      const req = tx.objectStore(STORE_ASSETS).get(layerId);
+      let result: ArrayBuffer | null = null;
+      req.onsuccess = () => {
+        result = toOwnedBuffer(req.result);
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
  * Remove a deleted overlay layer's `"KPIM"` binary image container from IndexedDB.
  */
 export async function deleteLayerAsset(layerId: string): Promise<boolean> {
