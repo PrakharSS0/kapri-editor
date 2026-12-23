@@ -44,7 +44,18 @@ import {
   type CropPresetId,
   type CropToolMode,
   type CropTransformKey,
+  type NormalizedPoint,
 } from "../types/crop";
+import {
+  NEUTRAL_CUTOUT_PARAMS,
+  cloneCutoutParams,
+  hasActiveCutout,
+  isNeutralCutoutParams,
+  type CutoutBrushStroke,
+  type CutoutCanvasTool,
+  type CutoutParamsData,
+  type CutoutSourceBounds,
+} from "../types/cutout";
 import {
   CURVE_PRESETS,
   NEUTRAL_CHANNEL_POINTS,
@@ -81,6 +92,7 @@ import {
 } from "../types/editor";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
+  buildEffectiveCropWithCutoutTrim,
   computeInitialOverlayPlacement,
   computeLayerVisibleRect,
   hasLayerEdits,
@@ -90,29 +102,75 @@ import {
   type LayerState,
 } from "../types/layers";
 
+function sameCutoutBounds(
+  a: CutoutSourceBounds | null,
+  b: CutoutSourceBounds | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const eps = 1e-5;
+  return (
+    Math.abs(a.x - b.x) < eps &&
+    Math.abs(a.y - b.y) < eps &&
+    Math.abs(a.w - b.w) < eps &&
+    Math.abs(a.h - b.h) < eps
+  );
+}
+
+function layerHasActiveFraming(
+  layer: Pick<LayerState, "cropParams" | "cutoutParams">
+): boolean {
+  return (
+    hasActiveCropBox(layer.cropParams) ||
+    (hasActiveCutout(layer.cutoutParams) && layer.cutoutParams.trimToSubject)
+  );
+}
+
 /**
- * When the user is actively framing a selected layer in the Crop tab (`previewCropped === false`),
- * render its full uncropped rotated/translated canvas so the interactive CropOverlay
- * can display the dimmed outer regions cleanly.
+ * When the user is actively framing a selected layer in the Crop tab (`previewCropped === false`)
+ * or inspecting/brushing a cutout in the Cutout tab (`previewCutoutTrimmed === false`),
+ * render its full uncropped rotated/translated canvas so interactive overlays align 1:1.
  */
 function buildEffectivePreviewCropForLayer(
-  layerId: string,
-  crop: CropParamsData,
+  layer: Pick<
+    LayerState,
+    "id" | "metadata" | "cropParams" | "cutoutParams" | "cutoutBounds"
+  >,
   selectedId: string | null,
   tab: InspectorTab,
-  previewCropped: boolean
-): CropParamsData {
-  if (layerId === selectedId && tab === "crop" && !previewCropped) {
+  previewCropped: boolean,
+  previewCutoutTrimmed: boolean
+): { crop: CropParamsData; suppressSubjectTrim: boolean } {
+  const suppressFraming =
+    layer.id === selectedId &&
+    ((tab === "crop" && !previewCropped) ||
+      (tab === "cutout" && !previewCutoutTrimmed));
+
+  if (suppressFraming) {
     return {
-      ...crop,
-      cropX: 0,
-      cropY: 0,
-      cropW: 1,
-      cropH: 1,
-      freeCropTrimBounds: false,
+      crop: {
+        ...layer.cropParams,
+        cropX: 0,
+        cropY: 0,
+        cropW: 1,
+        cropH: 1,
+        freeCropTrimBounds: false,
+        subjectTrimBounds: null,
+      },
+      suppressSubjectTrim: true,
     };
   }
-  return crop;
+
+  return {
+    crop: buildEffectiveCropWithCutoutTrim(
+      layer.cropParams,
+      layer.cutoutParams,
+      layer.cutoutBounds,
+      layer.metadata.fullWidth,
+      layer.metadata.fullHeight
+    ),
+    suppressSubjectTrim: false,
+  };
 }
 
 function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
@@ -125,7 +183,8 @@ function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
     Math.abs(a.rotationDeg - b.rotationDeg) >= eps ||
     Math.abs(a.translateX - b.translateX) >= eps ||
     Math.abs(a.translateY - b.translateY) >= eps ||
-    Math.abs(a.translateZ - b.translateZ) >= eps
+    Math.abs(a.translateZ - b.translateZ) >= eps ||
+    !sameCutoutBounds(a.subjectTrimBounds ?? null, b.subjectTrimBounds ?? null)
   ) {
     return false;
   }
@@ -157,6 +216,7 @@ function sameEffectiveCrop(a: CropParamsData, b: CropParamsData): boolean {
 interface LayerClipboardEntry {
   sourceLayerId: string;
   snapshot: LayerEditSnapshot;
+  cutoutBounds: CutoutSourceBounds | null;
   kpimContainer: ArrayBuffer | null;
   originalPreview: LayerState["originalPreview"];
   editedPreview: LayerState["editedPreview"];
@@ -216,6 +276,7 @@ function buildProjectExportSignature(
       textureParams: l.textureParams,
       stylizeParams: l.stylizeParams,
       cropParams: l.cropParams,
+      cutoutParams: l.cutoutParams,
     })),
   });
 }
@@ -254,6 +315,12 @@ export function usePhotoEditor() {
   const [cropTool, setCropToolState] = useState<CropToolMode>("box");
   const [previewCroppedInCropTab, setPreviewCroppedState] = useState(false);
 
+  const [cutoutTool, setCutoutToolState] = useState<CutoutCanvasTool>("none");
+  const [cutoutBrushRadius, setCutoutBrushRadiusState] = useState(0.03);
+  const [cutoutBrushHardness, setCutoutBrushHardnessState] = useState(0.55);
+  const [previewTrimmedInCutoutTab, setPreviewTrimmedInCutoutState] =
+    useState(false);
+
   const [documentInfo, setDocumentInfo] = useState<DocumentInfo | null>(null);
   const [layers, setLayers] = useState<LayerState[]>([]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
@@ -286,6 +353,8 @@ export function usePhotoEditor() {
   cropToolRef.current = cropTool;
   const previewCroppedRef = useRef(previewCroppedInCropTab);
   previewCroppedRef.current = previewCroppedInCropTab;
+  const previewCutoutTrimmedRef = useRef(previewTrimmedInCutoutTab);
+  previewCutoutTrimmedRef.current = previewTrimmedInCutoutTab;
   const lastDispatchedCropByLayerRef = useRef<Map<string, CropParamsData>>(new Map());
   const sessionEpochRef = useRef(0);
   const isHydratingSessionRef = useRef(true);
@@ -305,15 +374,17 @@ export function usePhotoEditor() {
       nextSelectedId: string | null,
       nextTab: InspectorTab,
       nextPreviewCropped: boolean,
-      force = false
+      force = false,
+      nextPreviewCutoutTrimmed = previewCutoutTrimmedRef.current
     ) => {
-      const effectiveCrop = buildEffectivePreviewCropForLayer(
-        layer.id,
-        layer.cropParams,
-        nextSelectedId,
-        nextTab,
-        nextPreviewCropped
-      );
+      const { crop: effectiveCrop, suppressSubjectTrim } =
+        buildEffectivePreviewCropForLayer(
+          layer,
+          nextSelectedId,
+          nextTab,
+          nextPreviewCropped,
+          nextPreviewCutoutTrimmed
+        );
       const lastCrop = lastDispatchedCropByLayerRef.current.get(layer.id);
       if (!force && lastCrop && sameEffectiveCrop(effectiveCrop, lastCrop)) {
         return;
@@ -328,7 +399,9 @@ export function usePhotoEditor() {
         layer.curvesParams,
         layer.textureParams,
         layer.stylizeParams,
-        effectiveCrop
+        effectiveCrop,
+        layer.cutoutParams,
+        suppressSubjectTrim
       );
     },
     []
@@ -561,6 +634,7 @@ export function usePhotoEditor() {
         if (!source) continue;
         next.push({
           ...snap,
+          cutoutBounds: source.cutoutBounds,
           originalPreview: source.originalPreview,
           editedPreview: source.editedPreview,
           curvesHistogram: source.curvesHistogram,
@@ -592,8 +666,8 @@ export function usePhotoEditor() {
 
       if (
         prevSelected !== nextSelected &&
-        tabRef.current === "crop" &&
-        !previewCroppedRef.current
+        ((tabRef.current === "crop" && !previewCroppedRef.current) ||
+          (tabRef.current === "cutout" && !previewCutoutTrimmedRef.current))
       ) {
         if (prevSelected) rerender.add(prevSelected);
         rerender.add(nextSelected);
@@ -670,6 +744,8 @@ export function usePhotoEditor() {
           texture: l.textureParams,
           stylize: l.stylizeParams,
           crop: l.cropParams,
+          cutout: l.cutoutParams,
+          cutoutBounds: l.cutoutBounds,
         }))
       );
 
@@ -723,16 +799,21 @@ export function usePhotoEditor() {
     const isCancelled = () => disposed || restoreEpoch !== sessionEpochRef.current;
 
     const client = new EditorClient({
-      onPreviewFrame: (layerId, frame, curvesStats) => {
+      onPreviewFrame: (layerId, frame, curvesStats, cutoutBounds) => {
         const pixels = new Uint8ClampedArray(frame.buffer);
         const imageData = new ImageData(pixels, frame.width, frame.height);
         const decodedStats = decodeCurvesStats(curvesStats);
         setLayers((prev) => {
           const idx = prev.findIndex((l) => l.id === layerId);
           if (idx === -1) return prev;
+          const current = prev[idx];
+          const nextBounds = sameCutoutBounds(current.cutoutBounds, cutoutBounds)
+            ? current.cutoutBounds
+            : cutoutBounds;
           const next = [...prev];
           next[idx] = {
-            ...next[idx],
+            ...current,
+            cutoutBounds: nextBounds,
             editedPreview: {
               imageData,
               width: frame.width,
@@ -801,8 +882,9 @@ export function usePhotoEditor() {
           // 3. Decode KPRI binary edit state & render preview frames inside Rust WebAssembly
           const suppressCropFraming =
             entry.id === restoredSelectedId &&
-            manifest.activeTab === "crop" &&
-            !manifest.previewCroppedInCropTab;
+            ((manifest.activeTab === "crop" &&
+              !manifest.previewCroppedInCropTab) ||
+              manifest.activeTab === "cutout");
 
           const restored = await client.restoreLayerFromWasm(
             entry.id,
@@ -841,12 +923,18 @@ export function usePhotoEditor() {
             previewHeight: restored.previewHeight,
           };
 
-          const effectiveCrop = buildEffectivePreviewCropForLayer(
-            entry.id,
-            ds.crop,
+          const { crop: effectiveCrop } = buildEffectivePreviewCropForLayer(
+            {
+              id: entry.id,
+              metadata: layerMeta,
+              cropParams: ds.crop,
+              cutoutParams: ds.cutout,
+              cutoutBounds: ds.cutoutBounds,
+            },
             restoredSelectedId,
             manifest.activeTab,
-            manifest.previewCroppedInCropTab
+            manifest.previewCroppedInCropTab,
+            false
           );
           nextCropDispatchMap.set(entry.id, cloneCropParams(effectiveCrop));
           latestRenderMs = restored.editedFrame.renderMs;
@@ -869,6 +957,8 @@ export function usePhotoEditor() {
             textureParams: ds.texture,
             stylizeParams: ds.stylize,
             cropParams: ds.crop,
+            cutoutParams: ds.cutout,
+            cutoutBounds: ds.cutoutBounds,
             cropPreset: entry.cropPreset,
             customAspectRatio: entry.customAspectRatio,
             customAspectLabel: entry.customAspectLabel,
@@ -1082,6 +1172,8 @@ export function usePhotoEditor() {
         textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
         stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
         cropParams: neutralCrop,
+        cutoutParams: cloneCutoutParams(NEUTRAL_CUTOUT_PARAMS),
+        cutoutBounds: null,
         cropPreset: "free",
         customAspectRatio: null,
         customAspectLabel: "",
@@ -1116,6 +1208,9 @@ export function usePhotoEditor() {
       setSelectedLayerId(layerId);
       setPreviewBlendMode(null);
       setPreviewCroppedState(false);
+      setPreviewTrimmedInCutoutState(false);
+      previewCutoutTrimmedRef.current = false;
+      setCutoutToolState("none");
       setLastRenderMs(info.initialFrame.renderMs);
       setIsComparingOriginal(false);
     } catch (err) {
@@ -1215,6 +1310,8 @@ export function usePhotoEditor() {
           textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
           stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
           cropParams: neutralCrop,
+          cutoutParams: cloneCutoutParams(NEUTRAL_CUTOUT_PARAMS),
+          cutoutBounds: null,
           cropPreset: "free",
           customAspectRatio: null,
           customAspectLabel: "",
@@ -1236,9 +1333,9 @@ export function usePhotoEditor() {
         const prevSelected = getSelectedLayerSync();
         if (
           prevSelected &&
-          tabRef.current === "crop" &&
-          !previewCroppedRef.current &&
-          hasActiveCropBox(prevSelected.cropParams)
+          ((tabRef.current === "crop" && !previewCroppedRef.current) ||
+            (tabRef.current === "cutout" && !previewCutoutTrimmedRef.current)) &&
+          layerHasActiveFraming(prevSelected)
         ) {
           dispatchLayerPreview(
             prevSelected,
@@ -1283,8 +1380,11 @@ export function usePhotoEditor() {
       setPreviewBlendMode(null);
       setEyedropperHoverTone(null);
 
-      if (tabRef.current === "crop" && !previewCroppedRef.current) {
-        if (prevSelected && hasActiveCropBox(prevSelected.cropParams)) {
+      if (
+        (tabRef.current === "crop" && !previewCroppedRef.current) ||
+        (tabRef.current === "cutout" && !previewCutoutTrimmedRef.current)
+      ) {
+        if (prevSelected && layerHasActiveFraming(prevSelected)) {
           dispatchLayerPreview(
             prevSelected,
             layerId,
@@ -1293,7 +1393,7 @@ export function usePhotoEditor() {
             true
           );
         }
-        if (hasActiveCropBox(target.cropParams)) {
+        if (layerHasActiveFraming(target)) {
           dispatchLayerPreview(
             target,
             layerId,
@@ -1364,9 +1464,9 @@ export function usePhotoEditor() {
         selectedLayerIdRef.current = fallback.id;
         setSelectedLayerId(fallback.id);
         if (
-          tabRef.current === "crop" &&
-          !previewCroppedRef.current &&
-          hasActiveCropBox(fallback.cropParams)
+          ((tabRef.current === "crop" && !previewCroppedRef.current) ||
+            (tabRef.current === "cutout" && !previewCutoutTrimmedRef.current)) &&
+          layerHasActiveFraming(fallback)
         ) {
           dispatchLayerPreview(
             fallback,
@@ -1386,6 +1486,7 @@ export function usePhotoEditor() {
       source: {
         sourceLayerId: string;
         snapshot: LayerEditSnapshot;
+        cutoutBounds: CutoutSourceBounds | null;
         kpimContainer?: ArrayBuffer | null;
         originalPreview: LayerState["originalPreview"];
         editedPreview: LayerState["editedPreview"];
@@ -1498,6 +1599,8 @@ export function usePhotoEditor() {
           textureParams: { ...source.snapshot.textureParams },
           stylizeParams: { ...source.snapshot.stylizeParams },
           cropParams: clonedCrop,
+          cutoutParams: cloneCutoutParams(source.snapshot.cutoutParams),
+          cutoutBounds: source.cutoutBounds ? { ...source.cutoutBounds } : null,
           cropPreset: source.snapshot.cropPreset,
           customAspectRatio: source.snapshot.customAspectRatio,
           customAspectLabel: source.snapshot.customAspectLabel,
@@ -1518,9 +1621,9 @@ export function usePhotoEditor() {
         const prevSelected = getSelectedLayerSync();
         if (
           prevSelected &&
-          tabRef.current === "crop" &&
-          !previewCroppedRef.current &&
-          hasActiveCropBox(prevSelected.cropParams)
+          ((tabRef.current === "crop" && !previewCroppedRef.current) ||
+            (tabRef.current === "cutout" && !previewCutoutTrimmedRef.current)) &&
+          layerHasActiveFraming(prevSelected)
         ) {
           dispatchLayerPreview(
             prevSelected,
@@ -1579,6 +1682,7 @@ export function usePhotoEditor() {
       const entry: LayerClipboardEntry = {
         sourceLayerId: target.id,
         snapshot: snapshotLayer(target),
+        cutoutBounds: target.cutoutBounds ? { ...target.cutoutBounds } : null,
         kpimContainer: null,
         originalPreview: target.originalPreview,
         editedPreview: target.editedPreview,
@@ -1610,6 +1714,7 @@ export function usePhotoEditor() {
       const entry: LayerClipboardEntry = {
         sourceLayerId: target.id,
         snapshot: snapshotLayer(target),
+        cutoutBounds: target.cutoutBounds ? { ...target.cutoutBounds } : null,
         kpimContainer: null,
         originalPreview: target.originalPreview,
         editedPreview: target.editedPreview,
@@ -1658,6 +1763,7 @@ export function usePhotoEditor() {
         {
           sourceLayerId: target.id,
           snapshot: snapshotLayer(target),
+          cutoutBounds: target.cutoutBounds ? { ...target.cutoutBounds } : null,
           originalPreview: target.originalPreview,
           editedPreview: target.editedPreview,
           curvesHistogram: target.curvesHistogram,
@@ -1791,8 +1897,37 @@ export function usePhotoEditor() {
         setIsCurvesEyedropperActiveState(false);
         setEyedropperHoverTone(null);
       }
+      if (nextTab !== "cutout") {
+        setCutoutToolState("none");
+      }
       const selected = getSelectedLayerSync();
       if (selected) {
+        // Always normalize diagnostic Ruby/Alpha view back to Composite when leaving Cutout tab
+        if (
+          nextTab !== "cutout" &&
+          selected.cutoutParams.viewMode !== "composite"
+        ) {
+          const normalized: LayerState = {
+            ...selected,
+            cutoutParams: { ...selected.cutoutParams, viewMode: "composite" },
+          };
+          setLayers((prev) => {
+            const idx = prev.findIndex((l) => l.id === selected.id);
+            if (idx === -1) return prev;
+            const next = [...prev];
+            next[idx] = normalized;
+            layersRef.current = next;
+            return next;
+          });
+          dispatchLayerPreview(
+            normalized,
+            normalized.id,
+            nextTab,
+            previewCroppedRef.current,
+            true
+          );
+          return;
+        }
         dispatchLayerPreview(
           selected,
           selected.id,
@@ -2118,11 +2253,251 @@ export function usePhotoEditor() {
     }));
   }, [updateSelectedLayer]);
 
+  // Background Cutout Studio (Perceptual CIELAB Backdrop/Color Keying & Brush Refinement)
+  const setCutoutTool = useCallback(
+    (tool: CutoutCanvasTool) => {
+      setCutoutToolState(tool);
+      if (tool !== "none" && previewCutoutTrimmedRef.current) {
+        setPreviewTrimmedInCutoutState(false);
+        previewCutoutTrimmedRef.current = false;
+        const selected = getSelectedLayerSync();
+        if (selected) {
+          dispatchLayerPreview(
+            selected,
+            selected.id,
+            tabRef.current,
+            previewCroppedRef.current,
+            true,
+            false
+          );
+        }
+      }
+    },
+    [dispatchLayerPreview, getSelectedLayerSync]
+  );
+
+  const setCutoutBrushRadius = useCallback((radius: number) => {
+    if (!Number.isFinite(radius)) return;
+    setCutoutBrushRadiusState(Math.min(0.2, Math.max(0.003, radius)));
+  }, []);
+
+  const setCutoutBrushHardness = useCallback((hardness: number) => {
+    if (!Number.isFinite(hardness)) return;
+    setCutoutBrushHardnessState(Math.min(1, Math.max(0, hardness)));
+  }, []);
+
+  const setPreviewTrimmedInCutoutTab = useCallback(
+    (enabled: boolean) => {
+      setPreviewTrimmedInCutoutState(enabled);
+      previewCutoutTrimmedRef.current = enabled;
+      if (enabled) {
+        setCutoutToolState("none");
+      }
+      const selected = getSelectedLayerSync();
+      if (selected) {
+        dispatchLayerPreview(
+          selected,
+          selected.id,
+          tabRef.current,
+          previewCroppedRef.current,
+          true,
+          enabled
+        );
+      }
+    },
+    [dispatchLayerPreview, getSelectedLayerSync]
+  );
+
+  const activateCutoutSourceMode = useCallback(
+    (mode: CutoutParamsData["sourceMode"]) => {
+      const selected = getSelectedLayerSync();
+      if (!selected) return;
+
+      if (
+        (mode === "color-contiguous" || mode === "color-global") &&
+        !selected.cutoutParams.hasSeed
+      ) {
+        setCutoutToolState("eyedropper");
+      } else if (
+        cutoutTool === "eyedropper" &&
+        mode !== "color-contiguous" &&
+        mode !== "color-global"
+      ) {
+        setCutoutToolState("none");
+      }
+
+      if (
+        mode === "brush" &&
+        cutoutTool !== "restore" &&
+        cutoutTool !== "erase"
+      ) {
+        setCutoutToolState("erase");
+      }
+
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        cutoutParams: {
+          ...layer.cutoutParams,
+          enabled: mode !== "none" || layer.cutoutParams.strokes.length > 0,
+          sourceMode: mode,
+        },
+      }));
+    },
+    [cutoutTool, getSelectedLayerSync, updateSelectedLayer]
+  );
+
+  const pickCutoutSeedColor = useCallback(
+    (sourcePoint: NormalizedPoint, hexColor: string) => {
+      updateSelectedLayer((layer) => {
+        const currentMode = layer.cutoutParams.sourceMode;
+        const nextMode =
+          currentMode === "color-global" ? "color-global" : "color-contiguous";
+        return {
+          ...layer,
+          cutoutParams: {
+            ...layer.cutoutParams,
+            enabled: true,
+            sourceMode: nextMode,
+            seedX: Math.min(1, Math.max(0, sourcePoint.x)),
+            seedY: Math.min(1, Math.max(0, sourcePoint.y)),
+            seedColorHex: hexColor,
+            hasSeed: true,
+          },
+        };
+      });
+    },
+    [updateSelectedLayer]
+  );
+
+  const updateCutoutParam = useCallback(
+    <K extends keyof CutoutParamsData>(key: K, value: CutoutParamsData[K]) => {
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        cutoutParams: { ...layer.cutoutParams, [key]: value },
+      }));
+    },
+    [updateSelectedLayer]
+  );
+
+  const resetCutoutParam = useCallback(
+    (key: keyof CutoutParamsData) => {
+      updateSelectedLayer((layer) => ({
+        ...layer,
+        cutoutParams: {
+          ...layer.cutoutParams,
+          [key]: NEUTRAL_CUTOUT_PARAMS[key],
+        },
+      }));
+    },
+    [updateSelectedLayer]
+  );
+
+  const beginCutoutBrushStroke = useCallback(
+    (stroke: CutoutBrushStroke) => {
+      updateSelectedLayer((layer) => {
+        const nextMode =
+          layer.cutoutParams.sourceMode === "none"
+            ? "brush"
+            : layer.cutoutParams.sourceMode;
+        return {
+          ...layer,
+          cutoutParams: {
+            ...layer.cutoutParams,
+            enabled: true,
+            sourceMode: nextMode,
+            strokes: [...layer.cutoutParams.strokes, stroke],
+          },
+        };
+      });
+    },
+    [updateSelectedLayer]
+  );
+
+  const updateActiveCutoutBrushStroke = useCallback(
+    (stroke: CutoutBrushStroke) => {
+      updateSelectedLayer((layer) => {
+        const prevStrokes = layer.cutoutParams.strokes;
+        if (prevStrokes.length === 0) {
+          return {
+            ...layer,
+            cutoutParams: {
+              ...layer.cutoutParams,
+              enabled: true,
+              strokes: [stroke],
+            },
+          };
+        }
+        const nextStrokes = prevStrokes.slice(0, -1);
+        nextStrokes.push(stroke);
+        return {
+          ...layer,
+          cutoutParams: {
+            ...layer.cutoutParams,
+            strokes: nextStrokes,
+          },
+        };
+      });
+    },
+    [updateSelectedLayer]
+  );
+
+  const undoLastCutoutBrushStroke = useCallback(() => {
+    updateSelectedLayer((layer) => {
+      if (layer.cutoutParams.strokes.length === 0) return layer;
+      const nextStrokes = layer.cutoutParams.strokes.slice(0, -1);
+      const shouldDisable =
+        nextStrokes.length === 0 &&
+        (layer.cutoutParams.sourceMode === "none" ||
+          (layer.cutoutParams.sourceMode === "brush" &&
+            !layer.cutoutParams.invert));
+      return {
+        ...layer,
+        cutoutParams: {
+          ...layer.cutoutParams,
+          enabled: shouldDisable ? false : layer.cutoutParams.enabled,
+          strokes: nextStrokes,
+        },
+      };
+    });
+  }, [updateSelectedLayer]);
+
+  const clearCutoutBrushStrokes = useCallback(() => {
+    updateSelectedLayer((layer) => {
+      if (layer.cutoutParams.strokes.length === 0) return layer;
+      const shouldDisable =
+        layer.cutoutParams.sourceMode === "none" ||
+        (layer.cutoutParams.sourceMode === "brush" &&
+          !layer.cutoutParams.invert);
+      return {
+        ...layer,
+        cutoutParams: {
+          ...layer.cutoutParams,
+          enabled: shouldDisable ? false : layer.cutoutParams.enabled,
+          strokes: [],
+        },
+      };
+    });
+  }, [updateSelectedLayer]);
+
+  const resetCutoutOnly = useCallback(() => {
+    setPreviewTrimmedInCutoutState(false);
+    previewCutoutTrimmedRef.current = false;
+    setCutoutToolState("none");
+    updateSelectedLayer((layer) => ({
+      ...layer,
+      cutoutBounds: null,
+      cutoutParams: cloneCutoutParams(NEUTRAL_CUTOUT_PARAMS),
+    }));
+  }, [updateSelectedLayer]);
+
   const resetAllParams = useCallback(() => {
     const doc = documentInfoRef.current;
     setPreviewBlendMode(null);
     setPreviewCroppedState(false);
     previewCroppedRef.current = false;
+    setPreviewTrimmedInCutoutState(false);
+    previewCutoutTrimmedRef.current = false;
+    setCutoutToolState("none");
     updateSelectedLayer((layer) => ({
       ...layer,
       opacity: 1,
@@ -2132,6 +2507,8 @@ export function usePhotoEditor() {
       textureParams: { ...NEUTRAL_TEXTURE_PARAMS },
       stylizeParams: { ...NEUTRAL_STYLIZE_PARAMS },
       cropParams: cloneCropParams(NEUTRAL_CROP_PARAMS),
+      cutoutParams: cloneCutoutParams(NEUTRAL_CUTOUT_PARAMS),
+      cutoutBounds: null,
       cropPreset: "free",
       customAspectRatio: null,
       customAspectLabel: "",
@@ -2181,7 +2558,8 @@ export function usePhotoEditor() {
             base.curvesParams,
             base.textureParams,
             base.stylizeParams,
-            base.cropParams
+            base.cropParams,
+            base.cutoutParams
           );
           await exportFullResFrame(fullFrame, options);
           setLastExportedSignature(exportedSignature);
@@ -2190,7 +2568,13 @@ export function usePhotoEditor() {
 
         const outDims = singleCroppedMode
           ? resolvePixelCropDimensions(
-              visibleLayers[0].cropParams,
+              buildEffectiveCropWithCutoutTrim(
+                visibleLayers[0].cropParams,
+                visibleLayers[0].cutoutParams,
+                visibleLayers[0].cutoutBounds,
+                visibleLayers[0].metadata.fullWidth,
+                visibleLayers[0].metadata.fullHeight
+              ),
               visibleLayers[0].metadata.fullWidth,
               visibleLayers[0].metadata.fullHeight
             )
@@ -2204,6 +2588,7 @@ export function usePhotoEditor() {
             texture: layer.textureParams,
             stylize: layer.stylizeParams,
             crop: layer.cropParams,
+            cutout: layer.cutoutParams,
             rect: singleCroppedMode
               ? { left: 0, top: 0, width: 1, height: 1 }
               : computeLayerVisibleRect(
@@ -2244,6 +2629,8 @@ export function usePhotoEditor() {
   const textureParams = selectedLayer?.textureParams ?? NEUTRAL_TEXTURE_PARAMS;
   const stylizeParams = selectedLayer?.stylizeParams ?? NEUTRAL_STYLIZE_PARAMS;
   const cropParams = selectedLayer?.cropParams ?? NEUTRAL_CROP_PARAMS;
+  const cutoutParams = selectedLayer?.cutoutParams ?? NEUTRAL_CUTOUT_PARAMS;
+  const cutoutBounds = selectedLayer?.cutoutBounds ?? null;
   const cropPreset = selectedLayer?.cropPreset ?? "free";
   const customAspectRatio = selectedLayer?.customAspectRatio ?? null;
   const customAspectLabel = selectedLayer?.customAspectLabel ?? "";
@@ -2253,6 +2640,7 @@ export function usePhotoEditor() {
   const hasCurvesEdits = !isNeutralCurvesParams(curvesParams);
   const hasStylizeEdits = !isNeutralStylizeParams(stylizeParams);
   const hasCropOrTransformEdits = !isNeutralCropParams(cropParams);
+  const hasCutoutEdits = !isNeutralCutoutParams(cutoutParams);
   const hasAnyEdits = layers.some(hasLayerEdits);
   const selectedLayerHasResettableState = selectedLayer
     ? hasLayerEdits(selectedLayer) ||
@@ -2265,7 +2653,13 @@ export function usePhotoEditor() {
 
   const selectedLayerCroppedDimensions = selectedLayer
     ? resolvePixelCropDimensions(
-        selectedLayer.cropParams,
+        buildEffectiveCropWithCutoutTrim(
+          selectedLayer.cropParams,
+          selectedLayer.cutoutParams,
+          selectedLayer.cutoutBounds,
+          selectedLayer.metadata.fullWidth,
+          selectedLayer.metadata.fullHeight
+        ),
         selectedLayer.metadata.fullWidth,
         selectedLayer.metadata.fullHeight
       )
@@ -2274,7 +2668,13 @@ export function usePhotoEditor() {
   const exportDimensions = documentInfo
     ? isSingleLayerCroppedMode
       ? resolvePixelCropDimensions(
-          layers[0].cropParams,
+          buildEffectiveCropWithCutoutTrim(
+            layers[0].cropParams,
+            layers[0].cutoutParams,
+            layers[0].cutoutBounds,
+            layers[0].metadata.fullWidth,
+            layers[0].metadata.fullHeight
+          ),
           layers[0].metadata.fullWidth,
           layers[0].metadata.fullHeight
         )
@@ -2292,6 +2692,17 @@ export function usePhotoEditor() {
       selectedLayer.visible &&
       activeTab === "crop" &&
       !previewCroppedInCropTab &&
+      !isComparingOriginal &&
+      selectedLayer.editedPreview.width === selectedLayer.metadata.previewWidth &&
+      selectedLayer.editedPreview.height === selectedLayer.metadata.previewHeight
+  );
+
+  const showInteractiveCutoutOverlay = Boolean(
+    documentInfo &&
+      selectedLayer &&
+      selectedLayer.visible &&
+      activeTab === "cutout" &&
+      !previewTrimmedInCutoutTab &&
       !isComparingOriginal &&
       selectedLayer.editedPreview.width === selectedLayer.metadata.previewWidth &&
       selectedLayer.editedPreview.height === selectedLayer.metadata.previewHeight
@@ -2327,6 +2738,7 @@ export function usePhotoEditor() {
     tabRef.current = "adjustments";
     cropToolRef.current = "box";
     previewCroppedRef.current = false;
+    previewCutoutTrimmedRef.current = false;
 
     setDocumentInfo(null);
     resetHistory();
@@ -2338,6 +2750,8 @@ export function usePhotoEditor() {
     setEyedropperHoverTone(null);
     setCropToolState("box");
     setPreviewCroppedState(false);
+    setCutoutToolState("none");
+    setPreviewTrimmedInCutoutState(false);
     setLastRenderMs(null);
     setIsComparingOriginal(false);
     setIsSessionSaved(false);
@@ -2371,6 +2785,16 @@ export function usePhotoEditor() {
     textureParams,
     stylizeParams,
     cropParams,
+    cutoutParams,
+    cutoutBounds,
+    cutoutTool,
+    setCutoutTool,
+    cutoutBrushRadius,
+    setCutoutBrushRadius,
+    cutoutBrushHardness,
+    setCutoutBrushHardness,
+    previewTrimmedInCutoutTab,
+    setPreviewTrimmedInCutoutTab,
     cropTool,
     cropPreset,
     customAspectLabel,
@@ -2381,6 +2805,7 @@ export function usePhotoEditor() {
     hasCurvesEdits,
     hasStylizeEdits,
     hasCropOrTransformEdits,
+    hasCutoutEdits,
     hasEdits: hasAnyEdits,
     hasUnexportedProject,
     selectedLayerHasResettableState,
@@ -2389,6 +2814,7 @@ export function usePhotoEditor() {
     selectedLayerCroppedDimensions,
     exportDimensions,
     showInteractiveCropOverlay,
+    showInteractiveCutoutOverlay,
     lastRenderMs,
     isLoadingImage,
     isRestoringSession,
@@ -2441,6 +2867,15 @@ export function usePhotoEditor() {
     updateCropTransform,
     stepRotation90,
     resetCropOnly,
+    activateCutoutSourceMode,
+    pickCutoutSeedColor,
+    updateCutoutParam,
+    resetCutoutParam,
+    beginCutoutBrushStroke,
+    updateActiveCutoutBrushStroke,
+    undoLastCutoutBrushStroke,
+    clearCutoutBrushStrokes,
+    resetCutoutOnly,
     resetAllParams,
     exportFullResolution,
   };

@@ -3,6 +3,7 @@
 import init, {
   CropParams,
   CurvesParams,
+  CutoutParams,
   EditParams,
   LayerCompositor,
   PhotoEditorEngine,
@@ -22,6 +23,18 @@ import {
   unflattenCurvePoints,
   type CurvesParamsData,
 } from "../types/curves";
+import {
+  codeToCutoutSource,
+  codeToCutoutView,
+  cutoutSourceToCode,
+  cutoutViewToCode,
+  hasActiveCutout,
+  mapSourceBoundsToPostAffine,
+  packBrushStrokesFlat,
+  unpackBrushStrokesFlat,
+  type CutoutParamsData,
+  type CutoutSourceBounds,
+} from "../types/cutout";
 import {
   codeToColorSelection,
   codeToDitherMode,
@@ -143,7 +156,52 @@ function buildWasmCropParams(crop: CropParamsData): CropParams {
       crop.freeCropTrimBounds
     );
   }
+  if (crop.subjectTrimBounds) {
+    wasmCrop.set_subject_trim_bounds(
+      crop.subjectTrimBounds.x,
+      crop.subjectTrimBounds.y,
+      crop.subjectTrimBounds.w,
+      crop.subjectTrimBounds.h
+    );
+  }
   return wasmCrop;
+}
+
+function buildWasmCutoutParams(cutout: CutoutParamsData): CutoutParams {
+  const wasmCutout = new CutoutParams(
+    cutout.enabled,
+    cutoutSourceToCode(cutout.sourceMode),
+    cutout.invert,
+    cutout.colorTolerance,
+    cutout.colorSoftness,
+    cutout.edgeStop,
+    cutout.seedX,
+    cutout.seedY,
+    cutout.hasSeed,
+    cutout.edgeShift,
+    cutout.feather,
+    cutout.defringe,
+    cutout.trimToSubject,
+    cutoutViewToCode(cutout.viewMode)
+  );
+  if (cutout.strokes.length > 0) {
+    wasmCutout.set_brush_strokes(packBrushStrokesFlat(cutout.strokes));
+  }
+  return wasmCutout;
+}
+
+function computeLayerCutoutBounds(
+  eng: PhotoEditorEngine,
+  wasmCutout: CutoutParams
+): CutoutSourceBounds | null {
+  if (wasmCutout.is_neutral()) {
+    return null;
+  }
+  const b = eng.compute_cutout_bounds(wasmCutout);
+  if (b.length < 4) {
+    return null;
+  }
+  return { x: b[0], y: b[1], w: b[2], h: b[3] };
 }
 
 function copyFrameFromWasmMemory(
@@ -309,7 +367,16 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           const wasmTexture = buildWasmTextureParams(layer.texture);
           const wasmStylize = buildWasmStylizeParams(layer.stylize);
           const wasmCrop = buildWasmCropParams(layer.crop);
+          const wasmCutout = buildWasmCutoutParams(layer.cutout);
           const rawPoly = flattenPolygonPoints(layer.crop.freeCropPoints);
+          const boundsArr = layer.cutoutBounds
+            ? new Float32Array([
+                layer.cutoutBounds.x,
+                layer.cutoutBounds.y,
+                layer.cutoutBounds.w,
+                layer.cutoutBounds.h,
+              ])
+            : new Float32Array(0);
           let encodedBytes: Uint8Array;
           try {
             encodedBytes = encode_layer_state(
@@ -328,7 +395,9 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
               rawPoly,
               layer.crop.freeCropClosed,
               layer.crop.freeCropMode === "outside",
-              layer.crop.freeCropTrimBounds
+              layer.crop.freeCropTrimBounds,
+              wasmCutout,
+              boundsArr
             );
           } finally {
             wasmEdit.free();
@@ -336,6 +405,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();
+            wasmCutout.free();
           }
 
           const stateBuffer = toOwnedArrayBuffer(encodedBytes);
@@ -416,6 +486,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           const wasmTexture = decoded.texture_params();
           const wasmStylize = decoded.stylize_params();
           const wasmCrop = decoded.crop_params();
+          const wasmCutout = decoded.cutout_params();
 
           try {
             const polyFlat = decoded.polygon_points_flat();
@@ -423,6 +494,35 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             const freeCropClosed = decoded.free_crop_closed();
             const freeCropInvert = decoded.free_crop_invert();
             const freeCropTrimBounds = decoded.free_crop_trim_bounds();
+            const boundsFlat = decoded.cutout_bounds_flat();
+            const restoredCutoutBounds: CutoutSourceBounds | null =
+              boundsFlat.length >= 4
+                ? {
+                    x: boundsFlat[0],
+                    y: boundsFlat[1],
+                    w: boundsFlat[2],
+                    h: boundsFlat[3],
+                  }
+                : null;
+
+            const restoredCutout: CutoutParamsData = {
+              enabled: wasmCutout.enabled,
+              sourceMode: codeToCutoutSource(wasmCutout.source_mode),
+              invert: wasmCutout.invert,
+              colorTolerance: wasmCutout.color_tolerance,
+              colorSoftness: wasmCutout.color_softness,
+              edgeStop: wasmCutout.edge_stop,
+              seedX: wasmCutout.seed_x,
+              seedY: wasmCutout.seed_y,
+              seedColorHex: null,
+              hasSeed: wasmCutout.has_seed,
+              edgeShift: wasmCutout.edge_shift,
+              feather: wasmCutout.feather,
+              defringe: wasmCutout.defringe,
+              trimToSubject: wasmCutout.trim_to_subject,
+              viewMode: codeToCutoutView(wasmCutout.view_mode),
+              strokes: unpackBrushStrokesFlat(wasmCutout.brush_strokes_flat()),
+            };
 
             const decodedState: RestoredLayerStatePayload = {
               visible: decoded.visible(),
@@ -485,6 +585,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                 freeCropMode: freeCropInvert ? "outside" : "inside",
                 freeCropTrimBounds,
               },
+              cutout: restoredCutout,
+              cutoutBounds: restoredCutoutBounds,
             };
 
             if (msg.clearExisting) {
@@ -537,6 +639,28 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                   suppressedCrop.set_free_crop_polygon(polyFlat, freeCropInvert, false);
                 }
                 effectiveCrop = suppressedCrop;
+              } else if (
+                decodedState.cutout.trimToSubject &&
+                hasActiveCutout(decodedState.cutout)
+              ) {
+                const liveBounds =
+                  computeLayerCutoutBounds(eng, wasmCutout) ??
+                  decodedState.cutoutBounds;
+                if (liveBounds) {
+                  decodedState.cutoutBounds = liveBounds;
+                  const mapped = mapSourceBoundsToPostAffine(
+                    liveBounds,
+                    decodedState.crop,
+                    eng.preview_width(),
+                    eng.preview_height()
+                  );
+                  effectiveCrop.set_subject_trim_bounds(
+                    mapped.x,
+                    mapped.y,
+                    mapped.w,
+                    mapped.h
+                  );
+                }
               }
 
               const needsRender =
@@ -544,7 +668,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                 !wasmCurves.is_neutral() ||
                 !wasmTexture.is_neutral() ||
                 !wasmStylize.is_neutral() ||
-                !effectiveCrop.is_neutral();
+                !effectiveCrop.is_neutral() ||
+                !wasmCutout.is_neutral();
 
               if (needsRender) {
                 const renderStart = performance.now();
@@ -553,7 +678,8 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
                   wasmCurves,
                   wasmTexture,
                   wasmStylize,
-                  effectiveCrop
+                  effectiveCrop,
+                  wasmCutout
                 );
                 const renderElapsed = performance.now() - renderStart;
                 editedFrame = copyFrameFromWasmMemory(
@@ -605,6 +731,7 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();
+            wasmCutout.free();
           }
         } finally {
           decoded.free();
@@ -623,14 +750,41 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
+        const wasmCutout = buildWasmCutoutParams(msg.cutout);
+        let cutoutBounds: CutoutSourceBounds | null = null;
         try {
-          eng.render_preview(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
+          if (hasActiveCutout(msg.cutout)) {
+            cutoutBounds = computeLayerCutoutBounds(eng, wasmCutout);
+            if (!msg.suppressSubjectTrim && msg.cutout.trimToSubject && cutoutBounds) {
+              const mapped = mapSourceBoundsToPostAffine(
+                cutoutBounds,
+                msg.crop,
+                eng.preview_width(),
+                eng.preview_height()
+              );
+              wasmCrop.set_subject_trim_bounds(
+                mapped.x,
+                mapped.y,
+                mapped.w,
+                mapped.h
+              );
+            }
+          }
+          eng.render_preview(
+            wasmEdit,
+            wasmCurves,
+            wasmTexture,
+            wasmStylize,
+            wasmCrop,
+            wasmCutout
+          );
         } finally {
           wasmEdit.free();
           wasmCurves.free();
           wasmTexture.free();
           wasmStylize.free();
           wasmCrop.free();
+          wasmCutout.free();
         }
         const elapsed = performance.now() - t0;
 
@@ -645,7 +799,13 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         const curvesStats = copyCurvesStatsFromWasmMemory(wasm.memory, eng);
 
         postWorkerMessage(
-          { type: "PREVIEW_FRAME", layerId: msg.layerId, frame, curvesStats },
+          {
+            type: "PREVIEW_FRAME",
+            layerId: msg.layerId,
+            frame,
+            curvesStats,
+            cutoutBounds,
+          },
           [frame.buffer, curvesStats.histogramBuffer, curvesStats.probeBuffer]
         );
         return;
@@ -662,14 +822,40 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
         const wasmTexture = buildWasmTextureParams(msg.texture);
         const wasmStylize = buildWasmStylizeParams(msg.stylize);
         const wasmCrop = buildWasmCropParams(msg.crop);
+        const wasmCutout = buildWasmCutoutParams(msg.cutout);
         try {
-          eng.render_full(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
+          if (msg.cutout.trimToSubject && hasActiveCutout(msg.cutout)) {
+            const bounds = computeLayerCutoutBounds(eng, wasmCutout);
+            if (bounds) {
+              const mapped = mapSourceBoundsToPostAffine(
+                bounds,
+                msg.crop,
+                eng.full_width(),
+                eng.full_height()
+              );
+              wasmCrop.set_subject_trim_bounds(
+                mapped.x,
+                mapped.y,
+                mapped.w,
+                mapped.h
+              );
+            }
+          }
+          eng.render_full(
+            wasmEdit,
+            wasmCurves,
+            wasmTexture,
+            wasmStylize,
+            wasmCrop,
+            wasmCutout
+          );
         } finally {
           wasmEdit.free();
           wasmCurves.free();
           wasmTexture.free();
           wasmStylize.free();
           wasmCrop.free();
+          wasmCutout.free();
         }
         const elapsed = performance.now() - t0;
 
@@ -716,14 +902,40 @@ async function handleRequest(msg: WorkerRequest): Promise<void> {
           const wasmTexture = buildWasmTextureParams(item.texture);
           const wasmStylize = buildWasmStylizeParams(item.stylize);
           const wasmCrop = buildWasmCropParams(item.crop);
+          const wasmCutout = buildWasmCutoutParams(item.cutout);
           try {
-            eng.render_full(wasmEdit, wasmCurves, wasmTexture, wasmStylize, wasmCrop);
+            if (item.cutout.trimToSubject && hasActiveCutout(item.cutout)) {
+              const bounds = computeLayerCutoutBounds(eng, wasmCutout);
+              if (bounds) {
+                const mapped = mapSourceBoundsToPostAffine(
+                  bounds,
+                  item.crop,
+                  eng.full_width(),
+                  eng.full_height()
+                );
+                wasmCrop.set_subject_trim_bounds(
+                  mapped.x,
+                  mapped.y,
+                  mapped.w,
+                  mapped.h
+                );
+              }
+            }
+            eng.render_full(
+              wasmEdit,
+              wasmCurves,
+              wasmTexture,
+              wasmStylize,
+              wasmCrop,
+              wasmCutout
+            );
           } finally {
             wasmEdit.free();
             wasmCurves.free();
             wasmTexture.free();
             wasmStylize.free();
             wasmCrop.free();
+            wasmCutout.free();
           }
 
           // Copy rendered full-res layer slice so WASM linear memory borrows never alias

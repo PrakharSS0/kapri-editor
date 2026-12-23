@@ -11,6 +11,13 @@ import {
   type CurvesParamsData,
   type PreCurveProbeData,
 } from "./curves";
+import {
+  hasActiveCutout,
+  isNeutralCutoutParams,
+  mapSourceBoundsToPostAffine,
+  type CutoutParamsData,
+  type CutoutSourceBounds,
+} from "./cutout";
 import { isNeutralParams, type EditParamsData, type ImageMetadata } from "./editor";
 import { isNeutralStylizeParams, type StylizeParamsData } from "./stylize";
 import { isNeutralTextureParams, type TextureParamsData } from "./texture";
@@ -64,6 +71,8 @@ export interface LayerState {
   textureParams: TextureParamsData;
   stylizeParams: StylizeParamsData;
   cropParams: CropParamsData;
+  cutoutParams: CutoutParamsData;
+  cutoutBounds: CutoutSourceBounds | null;
   cropPreset: CropPresetId;
   customAspectRatio: number | null;
   customAspectLabel: string;
@@ -138,12 +147,39 @@ export function computeLayerUncroppedRect(
   return { left, top, width, height };
 }
 
+export function buildEffectiveCropWithCutoutTrim(
+  crop: CropParamsData,
+  cutout: CutoutParamsData,
+  cutoutBounds: CutoutSourceBounds | null,
+  srcWidth: number,
+  srcHeight: number
+): CropParamsData {
+  if (hasActiveCutout(cutout) && cutout.trimToSubject && cutoutBounds) {
+    return {
+      ...crop,
+      subjectTrimBounds: mapSourceBoundsToPostAffine(
+        cutoutBounds,
+        crop,
+        srcWidth,
+        srcHeight
+      ),
+    };
+  }
+  if (crop.subjectTrimBounds) {
+    return { ...crop, subjectTrimBounds: null };
+  }
+  return crop;
+}
+
 /**
  * Normalized bounding rectangle of a layer in document coordinates,
- * accounting for its active crop box unless `useUncroppedFrame` is true.
+ * accounting for its active crop box (and optional Cutout subject trim) unless `useUncroppedFrame` is true.
  */
 export function computeLayerVisibleRect(
-  layer: Pick<LayerState, "metadata" | "placement" | "cropParams">,
+  layer: Pick<
+    LayerState,
+    "metadata" | "placement" | "cropParams" | "cutoutParams" | "cutoutBounds"
+  >,
   docFullW: number,
   docFullH: number,
   useUncroppedFrame: boolean
@@ -153,8 +189,15 @@ export function computeLayerVisibleRect(
     return uncropped;
   }
 
-  const pxCrop = resolvePixelCropDimensions(
+  const effectiveCrop = buildEffectiveCropWithCutoutTrim(
     layer.cropParams,
+    layer.cutoutParams,
+    layer.cutoutBounds,
+    layer.metadata.fullWidth,
+    layer.metadata.fullHeight
+  );
+  const pxCrop = resolvePixelCropDimensions(
+    effectiveCrop,
     layer.metadata.fullWidth,
     layer.metadata.fullHeight
   );
@@ -177,6 +220,7 @@ export function hasLayerEdits(
     | "textureParams"
     | "stylizeParams"
     | "cropParams"
+    | "cutoutParams"
     | "opacity"
     | "blendMode"
   >
@@ -188,7 +232,8 @@ export function hasLayerEdits(
     !isNeutralCurvesParams(layer.curvesParams) ||
     !isNeutralTextureParams(layer.textureParams) ||
     !isNeutralStylizeParams(layer.stylizeParams) ||
-    !isNeutralCropParams(layer.cropParams)
+    !isNeutralCropParams(layer.cropParams) ||
+    !isNeutralCutoutParams(layer.cutoutParams)
   );
 }
 

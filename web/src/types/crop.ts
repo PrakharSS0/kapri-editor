@@ -74,6 +74,11 @@ export interface CropParamsData {
    * the full crop rectangle dimensions while masking alpha in place.
    */
   freeCropTrimBounds: boolean;
+  /**
+   * Optional post-affine normalized `[x, y, w, h]` subject trim bounds injected when
+   * Cutout "Trim Bounds to Subject" is active.
+   */
+  subjectTrimBounds?: { x: number; y: number; w: number; h: number } | null;
 }
 
 const MIN_CROP_FRACTION = 0.01;
@@ -91,12 +96,14 @@ export const NEUTRAL_CROP_PARAMS: Readonly<CropParamsData> = Object.freeze({
   freeCropClosed: false,
   freeCropMode: "inside",
   freeCropTrimBounds: true,
+  subjectTrimBounds: null,
 });
 
 export function cloneCropParams(c: CropParamsData): CropParamsData {
   return {
     ...c,
     freeCropPoints: c.freeCropPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+    subjectTrimBounds: c.subjectTrimBounds ? { ...c.subjectTrimBounds } : null,
   };
 }
 
@@ -127,38 +134,51 @@ export function resolveEffectiveCropBox(
   const clamp = (val: number, lo: number, hi: number) =>
     Math.min(hi, Math.max(lo, val));
 
-  const baseX = clamp(finiteOr(c.cropX, 0), 0, 1 - MIN_CROP_FRACTION);
-  const baseY = clamp(finiteOr(c.cropY, 0), 0, 1 - MIN_CROP_FRACTION);
-  const baseW = clamp(finiteOr(c.cropW, 1), MIN_CROP_FRACTION, 1 - baseX);
-  const baseH = clamp(finiteOr(c.cropH, 1), MIN_CROP_FRACTION, 1 - baseY);
+  let left = clamp(finiteOr(c.cropX, 0), 0, 1 - MIN_CROP_FRACTION);
+  let top = clamp(finiteOr(c.cropY, 0), 0, 1 - MIN_CROP_FRACTION);
+  const baseW = clamp(finiteOr(c.cropW, 1), MIN_CROP_FRACTION, 1 - left);
+  const baseH = clamp(finiteOr(c.cropH, 1), MIN_CROP_FRACTION, 1 - top);
+  let right = left + baseW;
+  let bottom = top + baseH;
 
   if (
-    !hasActiveFreeCrop(c) ||
-    c.freeCropMode === "outside" ||
-    !c.freeCropTrimBounds
+    hasActiveFreeCrop(c) &&
+    c.freeCropMode !== "outside" &&
+    c.freeCropTrimBounds
   ) {
-    return { cropX: baseX, cropY: baseY, cropW: baseW, cropH: baseH };
+    let minX = 1;
+    let maxX = 0;
+    let minY = 1;
+    let maxY = 0;
+    for (const pt of c.freeCropPoints) {
+      const cx = clamp(finiteOr(pt.x, 0), 0, 1);
+      const cy = clamp(finiteOr(pt.y, 0), 0, 1);
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+    }
+    left = Math.max(left, minX);
+    top = Math.max(top, minY);
+    right = Math.min(right, maxX);
+    bottom = Math.min(bottom, maxY);
   }
 
-  let minX = 1;
-  let maxX = 0;
-  let minY = 1;
-  let maxY = 0;
-  for (const pt of c.freeCropPoints) {
-    const cx = clamp(finiteOr(pt.x, 0), 0, 1);
-    const cy = clamp(finiteOr(pt.y, 0), 0, 1);
-    if (cx < minX) minX = cx;
-    if (cx > maxX) maxX = cx;
-    if (cy < minY) minY = cy;
-    if (cy > maxY) maxY = cy;
+  if (c.subjectTrimBounds) {
+    const sx = clamp(finiteOr(c.subjectTrimBounds.x, 0), 0, 1);
+    const sy = clamp(finiteOr(c.subjectTrimBounds.y, 0), 0, 1);
+    const sw = clamp(finiteOr(c.subjectTrimBounds.w, 1), 0, 1 - sx);
+    const sh = clamp(finiteOr(c.subjectTrimBounds.h, 1), 0, 1 - sy);
+    left = Math.max(left, sx);
+    top = Math.max(top, sy);
+    right = Math.min(right, sx + sw);
+    bottom = Math.min(bottom, sy + sh);
   }
 
-  const effLeft = clamp(Math.max(baseX, minX), 0, 1 - MIN_CROP_FRACTION);
-  const effTop = clamp(Math.max(baseY, minY), 0, 1 - MIN_CROP_FRACTION);
-  const effRight = Math.min(baseX + baseW, maxX);
-  const effBottom = Math.min(baseY + baseH, maxY);
-  const effW = clamp(effRight - effLeft, MIN_CROP_FRACTION, 1 - effLeft);
-  const effH = clamp(effBottom - effTop, MIN_CROP_FRACTION, 1 - effTop);
+  const effLeft = clamp(left, 0, 1 - MIN_CROP_FRACTION);
+  const effTop = clamp(top, 0, 1 - MIN_CROP_FRACTION);
+  const effW = clamp(right - effLeft, MIN_CROP_FRACTION, 1 - effLeft);
+  const effH = clamp(bottom - effTop, MIN_CROP_FRACTION, 1 - effTop);
 
   return { cropX: effLeft, cropY: effTop, cropW: effW, cropH: effH };
 }

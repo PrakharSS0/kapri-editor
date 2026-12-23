@@ -22,7 +22,8 @@ const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Backspace", action: "Delete selected overlay layer" },
   { keys: "Double-click slider", action: "Reset parameter to neutral value" },
   { keys: "Click / Double-click curve", action: "Add control point or remove interior point" },
-  { keys: "Esc", action: "Exit Curves canvas tone sampler or clear open Pen path" },
+  { keys: "[ / ]", action: "Decrease or increase Cutout touch-up brush size" },
+  { keys: "Esc", action: "Exit active Cutout / Curves sampler or clear open Pen path" },
   { keys: "Enter", action: "Close freeform Pen polygon path" },
   { keys: "Right-click / Alt-click", action: "Delete vertex on closed Pen crop shape" },
 ];
@@ -131,6 +132,7 @@ export function HelpDialog({
                 <li>Multi-layer compositing with 28 blending modes</li>
                 <li>Ordered dithering matrices, error diffusion, and print halftones</li>
                 <li>Aspect-locked box crop and polygon Pen free-crop masks</li>
+                <li>Perceptual CIELAB backdrop &amp; color keying with touch-up brush and halo defringing</li>
               </ul>
               <div className="pt-1">
                 <a

@@ -1,11 +1,17 @@
 import type { BlendMode } from "./blend";
 import type { CropParamsData } from "./crop";
 import type { CurvesParamsData } from "./curves";
+import type { CutoutParamsData, CutoutSourceBounds } from "./cutout";
 import type { NormalizedRect } from "./layers";
 import type { StylizeParamsData } from "./stylize";
 import type { TextureParamsData } from "./texture";
 
-export type InspectorTab = "adjustments" | "curves" | "effects" | "crop";
+export type InspectorTab =
+  | "adjustments"
+  | "curves"
+  | "effects"
+  | "crop"
+  | "cutout";
 
 export interface EditParamsData {
   /** Midtone-weighted linear brightness offset in [-0.15, 0.15] (0.0 = neutral) */
@@ -104,6 +110,8 @@ export interface EncodeLayerStateInput {
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
+  cutout: CutoutParamsData;
+  cutoutBounds: CutoutSourceBounds | null;
 }
 
 export interface EncodedLayerStateItem {
@@ -124,6 +132,8 @@ export interface RestoredLayerStatePayload {
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
+  cutout: CutoutParamsData;
+  cutoutBounds: CutoutSourceBounds | null;
 }
 
 export interface CompositeExportLayerSpec {
@@ -133,6 +143,7 @@ export interface CompositeExportLayerSpec {
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
+  cutout: CutoutParamsData;
   rect: NormalizedRect;
   opacity: number;
   blendMode: BlendMode;
@@ -164,6 +175,8 @@ export type WorkerRequest =
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
+      cutout: CutoutParamsData;
+      suppressSubjectTrim: boolean;
     }
   | {
       type: "RENDER_FULL";
@@ -174,6 +187,7 @@ export type WorkerRequest =
       texture: TextureParamsData;
       stylize: StylizeParamsData;
       crop: CropParamsData;
+      cutout: CutoutParamsData;
     }
   | {
       type: "RENDER_COMPOSITE_FULL";
@@ -232,6 +246,7 @@ export type WorkerResponse =
       layerId: string;
       frame: FramePayload;
       curvesStats: PreviewCurvesStatsPayload;
+      cutoutBounds: CutoutSourceBounds | null;
     }
   | {
       type: "FULL_FRAME";

@@ -16,7 +16,11 @@ import type { LayerState } from "../types/layers";
 /** Everything about a layer that an undo step can change (no preview pixels, no derived stats). */
 export type LayerEditSnapshot = Omit<
   LayerState,
-  "originalPreview" | "editedPreview" | "curvesHistogram" | "preCurveProbe"
+  | "originalPreview"
+  | "editedPreview"
+  | "curvesHistogram"
+  | "preCurveProbe"
+  | "cutoutBounds"
 >;
 
 export interface DocSnapshot {
@@ -43,6 +47,7 @@ export function snapshotLayer(l: LayerState): LayerEditSnapshot {
     textureParams: l.textureParams,
     stylizeParams: l.stylizeParams,
     cropParams: l.cropParams,
+    cutoutParams: l.cutoutParams,
     cropPreset: l.cropPreset,
     customAspectRatio: l.customAspectRatio,
     customAspectLabel: l.customAspectLabel,
@@ -107,6 +112,7 @@ const EDIT_KEYS: readonly (keyof LayerEditSnapshot)[] = [
   "textureParams",
   "stylizeParams",
   "cropParams",
+  "cutoutParams",
   "cropPreset",
   "customAspectRatio",
   "customAspectLabel",
@@ -119,6 +125,7 @@ const RENDER_KEYS: readonly (keyof LayerEditSnapshot)[] = [
   "textureParams",
   "stylizeParams",
   "cropParams",
+  "cutoutParams",
 ];
 
 function sameKeys(

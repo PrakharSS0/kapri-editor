@@ -1,7 +1,15 @@
-import { Crop, EyeOff, Grid2x2, Sliders, Spline } from "lucide-react";
+import {
+  Crop,
+  EyeOff,
+  Grid2x2,
+  Scissors,
+  Sliders,
+  Spline,
+} from "lucide-react";
 import { AdjustmentsPanel } from "./AdjustmentsPanel";
 import { CropPanel } from "./CropPanel";
 import { CurvesPanel } from "./CurvesPanel";
+import { CutoutPanel } from "./CutoutPanel";
 import { EffectsPanel } from "./EffectsPanel";
 import type {
   CropParamsData,
@@ -18,6 +26,11 @@ import type {
   SampledPreCurveTone,
 } from "../types/curves";
 import type { EditParamsData, InspectorTab } from "../types/editor";
+import type {
+  CutoutCanvasTool,
+  CutoutParamsData,
+  CutoutSourceMode,
+} from "../types/cutout";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 
@@ -36,6 +49,11 @@ interface InspectorSidebarProps {
   textureParams: TextureParamsData;
   stylizeParams: StylizeParamsData;
   cropParams: CropParamsData;
+  cutoutParams: CutoutParamsData;
+  cutoutTool: CutoutCanvasTool;
+  cutoutBrushRadius: number;
+  cutoutBrushHardness: number;
+  previewTrimmedInCutoutTab: boolean;
   cropTool: CropToolMode;
   cropPreset: CropPresetId;
   customRatioLabel: string;
@@ -45,6 +63,7 @@ interface InspectorSidebarProps {
   hasCurvesEdits: boolean;
   hasStylizeEdits: boolean;
   hasCropOrTransformEdits: boolean;
+  hasCutoutEdits: boolean;
   disabled: boolean;
   onChangeParam: <K extends keyof EditParamsData>(
     key: K,
@@ -93,6 +112,19 @@ interface InspectorSidebarProps {
   ) => void;
   onStepRotation90: (deltaDeg: -90 | 90) => void;
   onResetCrop: () => void;
+  onSelectCutoutSourceMode: (mode: CutoutSourceMode) => void;
+  onSelectCutoutTool: (tool: CutoutCanvasTool) => void;
+  onChangeCutoutBrushRadius: (radius: number) => void;
+  onChangeCutoutBrushHardness: (hardness: number) => void;
+  onSetPreviewTrimmedInCutout: (enabled: boolean) => void;
+  onChangeCutoutParam: <K extends keyof CutoutParamsData>(
+    key: K,
+    value: CutoutParamsData[K]
+  ) => void;
+  onResetCutoutParam: (key: keyof CutoutParamsData) => void;
+  onUndoCutoutBrushStroke: () => void;
+  onClearCutoutBrushStrokes: () => void;
+  onResetCutout: () => void;
 }
 
 export function InspectorSidebar({
@@ -110,6 +142,11 @@ export function InspectorSidebar({
   textureParams,
   stylizeParams,
   cropParams,
+  cutoutParams,
+  cutoutTool,
+  cutoutBrushRadius,
+  cutoutBrushHardness,
+  previewTrimmedInCutoutTab,
   cropTool,
   cropPreset,
   customRatioLabel,
@@ -119,6 +156,7 @@ export function InspectorSidebar({
   hasCurvesEdits,
   hasStylizeEdits,
   hasCropOrTransformEdits,
+  hasCutoutEdits,
   disabled,
   onChangeParam,
   onResetParam,
@@ -142,6 +180,16 @@ export function InspectorSidebar({
   onChangeCropTransform,
   onStepRotation90,
   onResetCrop,
+  onSelectCutoutSourceMode,
+  onSelectCutoutTool,
+  onChangeCutoutBrushRadius,
+  onChangeCutoutBrushHardness,
+  onSetPreviewTrimmedInCutout,
+  onChangeCutoutParam,
+  onResetCutoutParam,
+  onUndoCutoutBrushStroke,
+  onClearCutoutBrushStrokes,
+  onResetCutout,
 }: InspectorSidebarProps) {
   const tabs: {
     id: InspectorTab;
@@ -173,10 +221,16 @@ export function InspectorSidebar({
       icon: Crop,
       edited: hasCropOrTransformEdits,
     },
+    {
+      id: "cutout",
+      label: "Cutout",
+      icon: Scissors,
+      edited: hasCutoutEdits,
+    },
   ];
 
   return (
-    <aside className="w-full lg:w-82 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800 bg-[#0f0f0f] flex flex-col max-h-[45vh] lg:max-h-none select-none">
+    <aside className="w-full lg:w-86 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800 bg-[#0f0f0f] flex flex-col max-h-[45vh] lg:max-h-none select-none">
       <div className="px-3.5 py-2 border-b border-ink-800 bg-[#131313] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
@@ -208,7 +262,7 @@ export function InspectorSidebar({
         <div
           role="tablist"
           aria-label="Editor tool sections"
-          className="grid grid-cols-4 gap-1"
+          className="grid grid-cols-5 gap-1"
         >
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -220,7 +274,7 @@ export function InspectorSidebar({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onSelectTab(t.id)}
-                className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 text-[11px] font-medium cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 text-[10.5px] font-medium cursor-pointer ${
                   isActive ? "retro-btn-active font-semibold" : "retro-btn"
                 }`}
               >
@@ -276,7 +330,7 @@ export function InspectorSidebar({
           onResetParam={onResetStylizeParam}
           onResetSection={onResetStylize}
         />
-      ) : (
+      ) : activeTab === "crop" ? (
         <CropPanel
           crop={cropParams}
           cropTool={cropTool}
@@ -294,6 +348,26 @@ export function InspectorSidebar({
           onStepRotation90={onStepRotation90}
           onResetCrop={onResetCrop}
         />
+      ) : (
+        <CutoutPanel
+          cutout={cutoutParams}
+          cutoutTool={cutoutTool}
+          brushRadius={cutoutBrushRadius}
+          brushHardness={cutoutBrushHardness}
+          previewTrimmed={previewTrimmedInCutoutTab}
+          croppedDimensions={croppedDimensions}
+          disabled={disabled}
+          onSelectSourceMode={onSelectCutoutSourceMode}
+          onSelectCutoutTool={onSelectCutoutTool}
+          onChangeBrushRadius={onChangeCutoutBrushRadius}
+          onChangeBrushHardness={onChangeCutoutBrushHardness}
+          onSetPreviewTrimmed={onSetPreviewTrimmedInCutout}
+          onChangeParam={onChangeCutoutParam}
+          onResetParam={onResetCutoutParam}
+          onUndoBrushStroke={onUndoCutoutBrushStroke}
+          onClearBrushStrokes={onClearCutoutBrushStrokes}
+          onResetCutout={onResetCutout}
+        />
       )}
 
       <div className="px-3.5 py-2 border-t border-ink-800 bg-[#121212] text-[11px] text-ink-400 flex items-center justify-between gap-2 shrink-0">
@@ -302,9 +376,15 @@ export function InspectorSidebar({
             ? cropTool === "pen"
               ? "Click to add points, press Enter to close"
               : "Drag handles or use sliders to frame"
-            : activeTab === "curves"
-              ? "Click to add point, double-click to remove"
-              : "Double-click any slider to reset"}
+            : activeTab === "cutout"
+              ? cutoutTool === "eyedropper"
+                ? "Click backdrop on canvas (Esc to exit)"
+                : cutoutTool !== "none"
+                  ? "Paint on canvas • [ / ] resize brush"
+                  : "Key backdrop color or paint touch-up mask"
+              : activeTab === "curves"
+                ? "Click to add point, double-click to remove"
+                : "Double-click any slider to reset"}
         </span>
         <kbd className="retro-well px-1.5 py-0.5 font-mono text-[10px] text-ink-200 shrink-0">
           Hold \

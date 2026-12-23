@@ -1,5 +1,10 @@
 import { cloneCropParams, type CropParamsData } from "../types/crop";
 import { cloneCurvesParams, type CurvesParamsData } from "../types/curves";
+import {
+  cloneCutoutParams,
+  type CutoutParamsData,
+  type CutoutSourceBounds,
+} from "../types/cutout";
 import type { StylizeParamsData } from "../types/stylize";
 import type { TextureParamsData } from "../types/texture";
 import type {
@@ -55,6 +60,8 @@ interface PreviewJob {
   texture: TextureParamsData;
   stylize: StylizeParamsData;
   crop: CropParamsData;
+  cutout: CutoutParamsData;
+  suppressSubjectTrim: boolean;
 }
 
 /**
@@ -79,7 +86,8 @@ export class EditorClient {
   private onPreviewFrame: (
     layerId: string,
     frame: FramePayload,
-    curvesStats: PreviewCurvesStatsPayload
+    curvesStats: PreviewCurvesStatsPayload,
+    cutoutBounds: CutoutSourceBounds | null
   ) => void;
   private onAsyncError: (message: string) => void;
 
@@ -87,7 +95,8 @@ export class EditorClient {
     onPreviewFrame: (
       layerId: string,
       frame: FramePayload,
-      curvesStats: PreviewCurvesStatsPayload
+      curvesStats: PreviewCurvesStatsPayload,
+      cutoutBounds: CutoutSourceBounds | null
     ) => void;
     onError: (message: string) => void;
   }) {
@@ -187,6 +196,8 @@ export class EditorClient {
           texture: { ...l.texture },
           stylize: { ...l.stylize },
           crop: cloneCropParams(l.crop),
+          cutout: cloneCutoutParams(l.cutout),
+          cutoutBounds: l.cutoutBounds ? { ...l.cutoutBounds } : null,
         })),
       };
       this.worker.postMessage(msg);
@@ -291,7 +302,9 @@ export class EditorClient {
     curves: CurvesParamsData,
     texture: TextureParamsData,
     stylize: StylizeParamsData,
-    crop: CropParamsData
+    crop: CropParamsData,
+    cutout: CutoutParamsData,
+    suppressSubjectTrim = false
   ): void {
     if (this.isPreviewBusy) {
       this.pendingPreviewJobs.set(layerId, {
@@ -300,6 +313,8 @@ export class EditorClient {
         texture: { ...texture },
         stylize: { ...stylize },
         crop: cloneCropParams(crop),
+        cutout: cloneCutoutParams(cutout),
+        suppressSubjectTrim,
       });
       return;
     }
@@ -313,12 +328,14 @@ export class EditorClient {
       texture: { ...texture },
       stylize: { ...stylize },
       crop: cloneCropParams(crop),
+      cutout: cloneCutoutParams(cutout),
+      suppressSubjectTrim,
     };
     this.worker.postMessage(msg);
   }
 
   /**
-   * Run the geometric + Linear-RGB + Texture + Curves + Stylize kernel on a layer's full-resolution buffer for export.
+   * Run the Cutout + Geometric + Linear-RGB + Texture + Curves + Stylize kernel on a layer's full-resolution buffer for export.
    */
   public renderFullResolution(
     layerId: string,
@@ -326,7 +343,8 @@ export class EditorClient {
     curves: CurvesParamsData,
     texture: TextureParamsData,
     stylize: StylizeParamsData,
-    crop: CropParamsData
+    crop: CropParamsData,
+    cutout: CutoutParamsData
   ): Promise<FramePayload> {
     const requestId = this.nextRequestId++;
     return new Promise<FramePayload>((resolve, reject) => {
@@ -340,6 +358,7 @@ export class EditorClient {
         texture: { ...texture },
         stylize: { ...stylize },
         crop: cloneCropParams(crop),
+        cutout: cloneCutoutParams(cutout),
       };
       this.worker.postMessage(msg);
     });
@@ -371,6 +390,7 @@ export class EditorClient {
           texture: { ...l.texture },
           stylize: { ...l.stylize },
           crop: cloneCropParams(l.crop),
+          cutout: cloneCutoutParams(l.cutout),
           rect: { ...l.rect },
           opacity: l.opacity,
           blendMode: l.blendMode,
@@ -418,7 +438,12 @@ export class EditorClient {
 
       case "PREVIEW_FRAME": {
         this.isPreviewBusy = false;
-        this.onPreviewFrame(msg.layerId, msg.frame, msg.curvesStats);
+        this.onPreviewFrame(
+          msg.layerId,
+          msg.frame,
+          msg.curvesStats,
+          msg.cutoutBounds
+        );
 
         const nextEntry = this.pendingPreviewJobs.entries().next();
         if (!nextEntry.done) {
@@ -430,7 +455,9 @@ export class EditorClient {
             nextJob.curves,
             nextJob.texture,
             nextJob.stylize,
-            nextJob.crop
+            nextJob.crop,
+            nextJob.cutout,
+            nextJob.suppressSubjectTrim
           );
         }
         return;

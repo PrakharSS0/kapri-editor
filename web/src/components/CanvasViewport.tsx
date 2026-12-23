@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2, Maximize2, Upload, ZoomIn, ZoomOut } from "lucide-react";
 import { ContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { CropOverlay } from "./CropOverlay";
+import { CutoutOverlay } from "./CutoutOverlay";
 import { PenCropOverlay } from "./PenCropOverlay";
 import {
   compositePreviewLayersWasm,
@@ -16,7 +17,9 @@ import {
   resolvePixelCropDimensions,
   type CropParamsData,
   type CropToolMode,
+  type NormalizedPoint,
 } from "../types/crop";
+import type { CutoutBrushStroke, CutoutCanvasTool } from "../types/cutout";
 import {
   cloneCurvePoints,
   evaluateCurveAt,
@@ -29,6 +32,7 @@ import {
 } from "../types/curves";
 import {
   DEFAULT_BACKGROUND_PLACEMENT,
+  buildEffectiveCropWithCutoutTrim,
   computeBackgroundMargins,
   computeLayerUncroppedRect,
   computeLayerVisibleRect,
@@ -84,6 +88,10 @@ interface CanvasViewportProps {
   cropTool: CropToolMode;
   lockedPixelRatio: number | null;
   showCropOverlay: boolean;
+  showCutoutOverlay: boolean;
+  cutoutTool: CutoutCanvasTool;
+  cutoutBrushRadius: number;
+  cutoutBrushHardness: number;
   isCurvesEyedropperActive: boolean;
   activeCurveChannel: CurveChannel;
   activeCurveChannelPoints: readonly CurvePoint[];
@@ -121,6 +129,14 @@ interface CanvasViewportProps {
     channel: CurveChannel,
     points: readonly CurvePoint[]
   ) => void;
+  onSelectCutoutTool: (tool: CutoutCanvasTool) => void;
+  onChangeCutoutBrushRadius: (radius: number) => void;
+  onPickCutoutSeedColor: (
+    sourcePoint: NormalizedPoint,
+    hexColor: string
+  ) => void;
+  onBeginCutoutBrushStroke: (stroke: CutoutBrushStroke) => void;
+  onUpdateCutoutBrushStroke: (stroke: CutoutBrushStroke) => void;
   onDropOverlayFile: (file: File) => void;
 }
 
@@ -137,6 +153,10 @@ export function CanvasViewport({
   cropTool,
   lockedPixelRatio,
   showCropOverlay,
+  showCutoutOverlay,
+  cutoutTool,
+  cutoutBrushRadius,
+  cutoutBrushHardness,
   isCurvesEyedropperActive,
   activeCurveChannel,
   activeCurveChannelPoints,
@@ -159,6 +179,11 @@ export function CanvasViewport({
   onChangeFreeCrop,
   onEyedropperHoverTone,
   onChangeCurveChannelPoints,
+  onSelectCutoutTool,
+  onChangeCutoutBrushRadius,
+  onPickCutoutSeedColor,
+  onBeginCutoutBrushStroke,
+  onUpdateCutoutBrushStroke,
   onDropOverlayFile,
 }: CanvasViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -192,7 +217,10 @@ export function CanvasViewport({
   } | null>(null);
 
   const singleCroppedOutput =
-    isSingleLayerCroppedMode && !showCropOverlay && !isComparingOriginal;
+    isSingleLayerCroppedMode &&
+    !showCropOverlay &&
+    !showCutoutOverlay &&
+    !isComparingOriginal;
 
   const canvasWidth =
     singleCroppedOutput && layers[0]
@@ -238,9 +266,16 @@ export function CanvasViewport({
       if (singleCroppedOutput) {
         return { left: 0, top: 0, width: 1, height: 1 };
       }
-      const expectedCroppedPrev = hasActiveCropBox(layer.cropParams)
+      const effectiveCrop = buildEffectiveCropWithCutoutTrim(
+        layer.cropParams,
+        layer.cutoutParams,
+        layer.cutoutBounds,
+        layer.metadata.previewWidth,
+        layer.metadata.previewHeight
+      );
+      const expectedCroppedPrev = hasActiveCropBox(effectiveCrop)
         ? resolvePixelCropDimensions(
-            layer.cropParams,
+            effectiveCrop,
             layer.metadata.previewWidth,
             layer.metadata.previewHeight
           )
@@ -254,7 +289,8 @@ export function CanvasViewport({
 
       const useUncropped =
         isComparingOriginal ||
-        (showCropOverlay && layer.id === selectedLayerId) ||
+        ((showCropOverlay || showCutoutOverlay) &&
+          layer.id === selectedLayerId) ||
         isUncroppedPreviewInFlight;
       return computeLayerVisibleRect(
         layer,
@@ -370,6 +406,7 @@ export function CanvasViewport({
     previewBlendMode,
     selectedLayerId,
     showCropOverlay,
+    showCutoutOverlay,
     singleCroppedOutput,
     wasmCompositorReady,
   ]);
@@ -620,6 +657,17 @@ export function CanvasViewport({
         )
       : null;
 
+  const cutoutHostRect =
+    showCutoutOverlay && selectedLayer
+      ? computeLayerUncroppedRect(
+          selectedLayer,
+          documentInfo.fullWidth,
+          documentInfo.fullHeight
+        )
+      : null;
+
+  const isCutoutToolCapturing = showCutoutOverlay && cutoutTool !== "none";
+
   const selectedLayerVisibleRect: NormalizedRect | null =
     selectedLayer && selectedLayer.visible
       ? singleCroppedOutput
@@ -757,6 +805,7 @@ export function CanvasViewport({
           />
 
           {!showCropOverlay &&
+            !isCutoutToolCapturing &&
             !isComparingOriginal &&
             !isCurvesEyedropperActive && (
               <div
@@ -785,7 +834,7 @@ export function CanvasViewport({
                         layer,
                         documentInfo.fullWidth,
                         documentInfo.fullHeight,
-                        false
+                        showCutoutOverlay && isSelected
                       );
 
                   const showSubtleBgBox =
@@ -952,6 +1001,35 @@ export function CanvasViewport({
                   onChangeCropBox={onChangeCropBox}
                 />
               )}
+            </div>
+          )}
+
+          {showCutoutOverlay && selectedLayer && cutoutHostRect && (
+            <div
+              className={`absolute z-20 ${
+                cutoutTool === "none" ? "pointer-events-none" : ""
+              }`}
+              style={{
+                left: `${cutoutHostRect.left * 100}%`,
+                top: `${cutoutHostRect.top * 100}%`,
+                width: `${cutoutHostRect.width * 100}%`,
+                height: `${cutoutHostRect.height * 100}%`,
+              }}
+            >
+              <CutoutOverlay
+                cutoutTool={cutoutTool}
+                brushRadius={cutoutBrushRadius}
+                brushHardness={cutoutBrushHardness}
+                crop={selectedLayer.cropParams}
+                cutout={selectedLayer.cutoutParams}
+                cutoutBounds={selectedLayer.cutoutBounds}
+                originalPreview={selectedLayer.originalPreview}
+                onChangeBrushRadius={onChangeCutoutBrushRadius}
+                onExitTool={() => onSelectCutoutTool("none")}
+                onPickSeedColor={onPickCutoutSeedColor}
+                onBeginBrushStroke={onBeginCutoutBrushStroke}
+                onUpdateBrushStroke={onUpdateCutoutBrushStroke}
+              />
             </div>
           )}
 

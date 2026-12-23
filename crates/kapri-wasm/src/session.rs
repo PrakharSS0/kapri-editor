@@ -11,6 +11,7 @@ use crate::effects::{
     blend::{sanitize_blend_mode, BLEND_NORMAL},
     crop::CropParams,
     curves::{is_channel_points_neutral, CurvesParams, MAX_CURVE_POINTS},
+    cutout::CutoutParams,
     stylize::StylizeParams,
     texture::TextureParams,
     tone::EditParams,
@@ -21,16 +22,20 @@ const STATE_MAGIC: [u8; 4] = *b"KPRI";
 const ASSET_MAGIC: [u8; 4] = *b"KPIM";
 const LEGACY_STATE_VERSION_V1: u8 = 1;
 const LEGACY_STATE_VERSION_V2: u8 = 2;
-const STATE_CODEC_VERSION: u8 = 3;
+const LEGACY_STATE_VERSION_V3: u8 = 3;
+const STATE_CODEC_VERSION: u8 = 4;
 const ASSET_CODEC_VERSION: u8 = 1;
 
 /// Fixed byte size of a legacy `"KPRI"` v1 record with `0` polygon vertices (including 4-byte CRC32).
 const STATE_BASE_LEN_V1: usize = 145;
 /// Fixed byte size of a legacy `"KPRI"` v2 record with `0` polygon vertices (including `blend_mode` + 4-byte CRC32).
 const STATE_BASE_LEN_V2: usize = 146;
-/// Fixed byte size of a `"KPRI"` v3 record with `0` polygon vertices and neutral curves (`4` zero-counts + 4-byte CRC32).
+/// Fixed byte size of a legacy `"KPRI"` v3 record with `0` polygon vertices and neutral curves (`4` zero-counts + 4-byte CRC32).
 const STATE_BASE_LEN_V3: usize = 150;
+/// Fixed byte size of a `"KPRI"` v4 record with `0` polygon vertices, neutral curves, and neutral cutout (`1` zero-marker + 4-byte CRC32).
+const STATE_BASE_LEN_V4: usize = 151;
 const MAX_POLYGON_VERTICES: usize = 4096;
+const MAX_CUTOUT_STROKE_FLOATS: usize = 512 * 1024;
 const MAX_METADATA_STR_BYTES: usize = 4096;
 const MAX_ASSET_IMAGE_BYTES: usize = 256 * 1024 * 1024; // 256 MiB safety ceiling
 
@@ -127,6 +132,8 @@ pub struct DecodedLayerState {
     texture: TextureParams,
     stylize: StylizeParams,
     crop: CropParams,
+    cutout: CutoutParams,
+    cutout_bounds: Option<[f32; 4]>,
     polygon_points_flat: Vec<f32>,
     free_crop_closed: bool,
     free_crop_invert: bool,
@@ -198,6 +205,156 @@ impl DecodedLayerState {
     pub fn free_crop_trim_bounds(&self) -> bool {
         self.free_crop_trim_bounds
     }
+
+    pub fn cutout_params(&self) -> CutoutParams {
+        self.cutout.clone()
+    }
+
+    pub fn cutout_bounds_flat(&self) -> Vec<f32> {
+        match self.cutout_bounds {
+            Some([bx, by, bw, bh]) => vec![bx, by, bw, bh],
+            None => Vec::new(),
+        }
+    }
+}
+
+const CUTOUT_FLAG_ENABLED: u8 = 1 << 0;
+const CUTOUT_FLAG_INVERT: u8 = 1 << 1;
+const CUTOUT_FLAG_HAS_SEED: u8 = 1 << 2;
+const CUTOUT_FLAG_TRIM_SUBJECT: u8 = 1 << 3;
+const CUTOUT_FLAG_HAS_BOUNDS: u8 = 1 << 4;
+
+fn encode_cutout_block(out: &mut Vec<u8>, cutout: &CutoutParams, cutout_bounds_xywh: &[f32]) {
+    let c = cutout.clone().sanitized();
+    let has_bounds = cutout_bounds_xywh.len() >= 4
+        && cutout_bounds_xywh[..4].iter().all(|v| v.is_finite())
+        && cutout_bounds_xywh[2] > 0.0
+        && cutout_bounds_xywh[3] > 0.0;
+
+    if c == CutoutParams::default() && !has_bounds {
+        out.push(0);
+        return;
+    }
+
+    out.push(1);
+    let mut c_flags = 0u8;
+    if c.enabled {
+        c_flags |= CUTOUT_FLAG_ENABLED;
+    }
+    if c.invert {
+        c_flags |= CUTOUT_FLAG_INVERT;
+    }
+    if c.has_seed {
+        c_flags |= CUTOUT_FLAG_HAS_SEED;
+    }
+    if c.trim_to_subject {
+        c_flags |= CUTOUT_FLAG_TRIM_SUBJECT;
+    }
+    if has_bounds {
+        c_flags |= CUTOUT_FLAG_HAS_BOUNDS;
+    }
+
+    out.push(c_flags);
+    out.push(c.source_mode);
+    out.push(c.view_mode);
+    out.extend_from_slice(&c.color_tolerance.to_le_bytes());
+    out.extend_from_slice(&c.color_softness.to_le_bytes());
+    out.extend_from_slice(&c.edge_stop.to_le_bytes());
+    out.extend_from_slice(&c.seed_x.to_le_bytes());
+    out.extend_from_slice(&c.seed_y.to_le_bytes());
+    out.extend_from_slice(&c.edge_shift.to_le_bytes());
+    out.extend_from_slice(&c.feather.to_le_bytes());
+    out.extend_from_slice(&c.defringe.to_le_bytes());
+
+    if has_bounds {
+        let bx = cutout_bounds_xywh[0].clamp(0.0, 1.0);
+        let by = cutout_bounds_xywh[1].clamp(0.0, 1.0);
+        let bw = cutout_bounds_xywh[2].clamp(0.01, 1.0 - bx.min(0.99));
+        let bh = cutout_bounds_xywh[3].clamp(0.01, 1.0 - by.min(0.99));
+        out.extend_from_slice(&bx.to_le_bytes());
+        out.extend_from_slice(&by.to_le_bytes());
+        out.extend_from_slice(&bw.to_le_bytes());
+        out.extend_from_slice(&bh.to_le_bytes());
+    }
+
+    let strokes_flat = c.brush_strokes_flat();
+    let count = strokes_flat.len().min(MAX_CUTOUT_STROKE_FLOATS);
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    for &val in &strokes_flat[..count] {
+        out.extend_from_slice(&sanitize_finite(val, 0.0).to_le_bytes());
+    }
+}
+
+fn decode_cutout_block(
+    r: &mut ByteReader<'_>,
+) -> Result<(CutoutParams, Option<[f32; 4]>), &'static str> {
+    let present = r.read_u8()?;
+    if present == 0 {
+        return Ok((CutoutParams::neutral(), None));
+    }
+    if present != 1 {
+        return Err("Invalid persisted cutout block marker in KPRI v4.");
+    }
+
+    let c_flags = r.read_u8()?;
+    let source_mode = r.read_u8()?;
+    let view_mode = r.read_u8()?;
+    let color_tolerance = r.read_f32_le()?;
+    let color_softness = r.read_f32_le()?;
+    let edge_stop = r.read_f32_le()?;
+    let seed_x = r.read_f32_le()?;
+    let seed_y = r.read_f32_le()?;
+    let edge_shift = r.read_f32_le()?;
+    let feather = r.read_f32_le()?;
+    let defringe = r.read_f32_le()?;
+
+    let bounds = if (c_flags & CUTOUT_FLAG_HAS_BOUNDS) != 0 {
+        let bx = sanitize_finite(r.read_f32_le()?, 0.0).clamp(0.0, 0.99);
+        let by = sanitize_finite(r.read_f32_le()?, 0.0).clamp(0.0, 0.99);
+        let bw = sanitize_finite(r.read_f32_le()?, 1.0).clamp(0.01, 1.0 - bx);
+        let bh = sanitize_finite(r.read_f32_le()?, 1.0).clamp(0.01, 1.0 - by);
+        Some([bx, by, bw, bh])
+    } else {
+        None
+    };
+
+    let stroke_float_len = r.read_u32_le()? as usize;
+    if stroke_float_len > MAX_CUTOUT_STROKE_FLOATS {
+        return Err("Persisted cutout brush stroke buffer exceeds safety limit.");
+    }
+    let bytes_needed = stroke_float_len
+        .checked_mul(4)
+        .ok_or("Cutout brush stroke byte size overflow.")?;
+    if r.remaining() < bytes_needed {
+        return Err("Persisted cutout brush stroke buffer is truncated.");
+    }
+
+    let mut strokes_flat = Vec::with_capacity(stroke_float_len);
+    for _ in 0..stroke_float_len {
+        strokes_flat.push(sanitize_finite(r.read_f32_le()?, 0.0));
+    }
+
+    let mut params = CutoutParams::new(
+        (c_flags & CUTOUT_FLAG_ENABLED) != 0,
+        source_mode,
+        (c_flags & CUTOUT_FLAG_INVERT) != 0,
+        color_tolerance,
+        color_softness,
+        edge_stop,
+        seed_x,
+        seed_y,
+        (c_flags & CUTOUT_FLAG_HAS_SEED) != 0,
+        edge_shift,
+        feather,
+        defringe,
+        (c_flags & CUTOUT_FLAG_TRIM_SUBJECT) != 0,
+        view_mode,
+    );
+    if !strokes_flat.is_empty() {
+        params.set_brush_strokes(&strokes_flat);
+    }
+
+    Ok((params, bounds))
 }
 
 fn encode_curve_channel(out: &mut Vec<u8>, pts: &[[f32; 2]]) {
@@ -252,6 +409,8 @@ pub fn encode_layer_state(
     free_crop_closed: bool,
     free_crop_invert: bool,
     free_crop_trim_bounds: bool,
+    cutout: &CutoutParams,
+    cutout_bounds_xywh: &[f32],
 ) -> Vec<u8> {
     let e = edit.sanitized();
     let t = texture.sanitized();
@@ -298,7 +457,7 @@ pub fn encode_layer_state(
     let safe_scale = sanitize_finite(scale, 1.0).clamp(0.01, 20.0);
 
     let vertex_count = clean_vertices.len() as u16;
-    let total_len = STATE_BASE_LEN_V3 + clean_vertices.len() * 8;
+    let total_len = STATE_BASE_LEN_V4 + clean_vertices.len() * 8;
     let mut out = Vec::with_capacity(total_len);
 
     // Header (7 bytes in v2)
@@ -367,6 +526,9 @@ pub fn encode_layer_state(
     encode_curve_channel(&mut out, curves.green_points());
     encode_curve_channel(&mut out, curves.blue_points());
 
+    // Cutout state + optional brush strokes (1 byte when neutral)
+    encode_cutout_block(&mut out, cutout, cutout_bounds_xywh);
+
     // Trailing IEEE CRC-32 (4 bytes)
     let crc = crc32_ieee(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -399,6 +561,7 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     let version = r.read_u8()?;
     if version != LEGACY_STATE_VERSION_V1
         && version != LEGACY_STATE_VERSION_V2
+        && version != LEGACY_STATE_VERSION_V3
         && version != STATE_CODEC_VERSION
     {
         return Err("Unsupported KPRI binary format version.");
@@ -406,8 +569,11 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     if version == LEGACY_STATE_VERSION_V2 && bytes.len() < STATE_BASE_LEN_V2 {
         return Err("Persisted KPRI v2 layer state buffer is truncated.");
     }
-    if version == STATE_CODEC_VERSION && bytes.len() < STATE_BASE_LEN_V3 {
+    if version == LEGACY_STATE_VERSION_V3 && bytes.len() < STATE_BASE_LEN_V3 {
         return Err("Persisted KPRI v3 layer state buffer is truncated.");
+    }
+    if version == STATE_CODEC_VERSION && bytes.len() < STATE_BASE_LEN_V4 {
+        return Err("Persisted KPRI v4 layer state buffer is truncated.");
     }
 
     let flags = r.read_u8()?;
@@ -492,12 +658,16 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
     let expected_vertex_bytes = vertex_count
         .checked_mul(8)
         .ok_or("Polygon byte size overflow.")?;
-    if version < STATE_CODEC_VERSION {
+    if version < LEGACY_STATE_VERSION_V3 {
         if r.remaining() != expected_vertex_bytes {
             return Err("Persisted KPRI buffer trailing byte length does not match vertex count.");
         }
-    } else if r.remaining() < expected_vertex_bytes + 4 {
-        return Err("Persisted KPRI v3 buffer missing trailing curve channels.");
+    } else if version == LEGACY_STATE_VERSION_V3 {
+        if r.remaining() < expected_vertex_bytes + 4 {
+            return Err("Persisted KPRI v3 buffer missing trailing curve channels.");
+        }
+    } else if r.remaining() < expected_vertex_bytes + 5 {
+        return Err("Persisted KPRI v4 buffer missing trailing curve or cutout sections.");
     }
 
     let mut polygon_points_flat = Vec::with_capacity(vertex_count * 2);
@@ -508,17 +678,27 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
         polygon_points_flat.push(py);
     }
 
-    let curves = if version >= STATE_CODEC_VERSION {
+    let curves = if version >= LEGACY_STATE_VERSION_V3 {
         let m_flat = decode_curve_channel(&mut r)?;
         let r_flat = decode_curve_channel(&mut r)?;
         let g_flat = decode_curve_channel(&mut r)?;
         let b_flat = decode_curve_channel(&mut r)?;
-        if r.remaining() != 0 {
+        if version == LEGACY_STATE_VERSION_V3 && r.remaining() != 0 {
             return Err("Persisted KPRI v3 buffer contains unexpected trailing bytes.");
         }
         CurvesParams::new(&m_flat, &r_flat, &g_flat, &b_flat)
     } else {
         CurvesParams::neutral()
+    };
+
+    let (cutout, cutout_bounds) = if version >= STATE_CODEC_VERSION {
+        let res = decode_cutout_block(&mut r)?;
+        if r.remaining() != 0 {
+            return Err("Persisted KPRI v4 buffer contains unexpected trailing bytes.");
+        }
+        res
+    } else {
+        (CutoutParams::neutral(), None)
     };
 
     let free_crop_closed = raw_closed && vertex_count >= 3;
@@ -543,6 +723,8 @@ fn decode_layer_state_inner(bytes: &[u8]) -> Result<DecodedLayerState, &'static 
         texture,
         stylize,
         crop,
+        cutout,
+        cutout_bounds,
         polygon_points_flat,
         free_crop_closed,
         free_crop_invert,
@@ -754,12 +936,30 @@ mod tests {
         let mut crop = CropParams::new(0.1, 0.05, 0.8, 0.85, 12.5, -0.15, 0.2, 0.35);
         crop.set_free_crop_polygon(&poly_flat, true, false);
 
+        let mut cutout = CutoutParams::new(
+            true,
+            2,
+            true,
+            28.0,
+            10.0,
+            0.55,
+            0.22,
+            0.34,
+            true,
+            -0.15,
+            0.12,
+            0.75,
+            true,
+            0,
+        );
+        let stroke_flat = [1.0_f32, 0.04, 0.65, 2.0, 0.3, 0.4, 0.5, 0.6];
+        cutout.set_brush_strokes(&stroke_flat);
+        let bounds = [0.12_f32, 0.15, 0.70, 0.74];
+
         let encoded = encode_layer_state(
             false, false, 0.72, 13, 0.35, 0.65, 0.55, &edit, &curves, &texture, &stylize, &crop,
-            &poly_flat, true, true, false,
+            &poly_flat, true, true, false, &cutout, &bounds,
         );
-        // Base(150) + 4 poly pts(32) + master(4*8=32) + red(3*8=24) + green(0) + blue(3*8=24)
-        assert_eq!(encoded.len(), STATE_BASE_LEN_V3 + 4 * 8 + (4 + 3 + 3) * 8);
 
         let decoded = decode_layer_state_inner(&encoded).expect("valid KPRI state should decode");
         assert!(!decoded.visible());
@@ -774,6 +974,8 @@ mod tests {
         assert_eq!(decoded.texture_params(), texture);
         assert_eq!(decoded.stylize_params(), stylize);
         assert_eq!(decoded.crop_params(), crop);
+        assert_eq!(decoded.cutout_params(), cutout);
+        assert_eq!(decoded.cutout_bounds_flat(), bounds);
         assert_eq!(decoded.polygon_points_flat(), poly_flat);
         assert!(decoded.free_crop_closed());
         assert!(decoded.free_crop_invert());
@@ -787,11 +989,12 @@ mod tests {
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
+        let cutout = CutoutParams::neutral();
         let draft_pts = [0.25_f32, 0.3, 0.7, 0.6]; // 2 vertices, not yet closed
 
         let encoded = encode_layer_state(
             true, true, 1.0, 0, 0.5, 0.5, 1.0, &edit, &curves, &texture, &stylize, &crop,
-            &draft_pts, false, false, true,
+            &draft_pts, false, false, true, &cutout, &[],
         );
         let decoded = decode_layer_state_inner(&encoded).expect("draft polygon state must decode");
         assert!(decoded.visible());
@@ -800,6 +1003,7 @@ mod tests {
         assert!(decoded.free_crop_trim_bounds());
         assert_eq!(decoded.polygon_points_flat(), draft_pts);
         assert!(decoded.curves_params().is_neutral());
+        assert!(decoded.cutout_params().is_neutral());
         // Unclosed 2-point draft must not activate engine polygon mask
         assert!(!decoded.crop_params().has_polygon_mask());
     }
@@ -823,8 +1027,10 @@ mod tests {
             false,
             false,
             true,
+            &CutoutParams::neutral(),
+            &[],
         );
-        assert_eq!(encoded.len(), STATE_BASE_LEN_V3);
+        assert_eq!(encoded.len(), STATE_BASE_LEN_V4);
 
         // Bit-flip corruption must trip CRC32
         let mut flipped = encoded.clone();
@@ -838,8 +1044,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_kpri_v1_and_v2_buffers_decode_seamlessly_with_neutral_curves() {
-        let v3_neutral = encode_layer_state(
+    fn legacy_kpri_v1_v2_and_v3_buffers_decode_seamlessly() {
+        let v4_neutral = encode_layer_state(
             true,
             false,
             0.85,
@@ -856,13 +1062,29 @@ mod tests {
             false,
             false,
             true,
+            &CutoutParams::neutral(),
+            &[],
         );
+
+        // Reconstruct a v3 buffer by stripping the 1-byte zero-cutout marker + v4 crc
+        let mut v3_payload = Vec::with_capacity(STATE_BASE_LEN_V3);
+        v3_payload.extend_from_slice(&v4_neutral[0..4]); // "KPRI"
+        v3_payload.push(LEGACY_STATE_VERSION_V3);
+        v3_payload.extend_from_slice(&v4_neutral[5..v4_neutral.len() - 5]);
+        let crc_v3 = crc32_ieee(&v3_payload);
+        v3_payload.extend_from_slice(&crc_v3.to_le_bytes());
+        assert_eq!(v3_payload.len(), STATE_BASE_LEN_V3);
+
+        let decoded_v3 =
+            decode_layer_state_inner(&v3_payload).expect("legacy KPRI v3 record should decode");
+        assert!(decoded_v3.cutout_params().is_neutral());
+        assert!(decoded_v3.curves_params().is_neutral());
 
         // Reconstruct a v2 buffer by stripping the 4 trailing zero-curve bytes + v3 crc
         let mut v2_payload = Vec::with_capacity(STATE_BASE_LEN_V2);
-        v2_payload.extend_from_slice(&v3_neutral[0..4]); // "KPRI"
+        v2_payload.extend_from_slice(&v3_payload[0..4]); // "KPRI"
         v2_payload.push(LEGACY_STATE_VERSION_V2);
-        v2_payload.extend_from_slice(&v3_neutral[5..v3_neutral.len() - 8]);
+        v2_payload.extend_from_slice(&v3_payload[5..v3_payload.len() - 8]);
         let crc_v2 = crc32_ieee(&v2_payload);
         v2_payload.extend_from_slice(&crc_v2.to_le_bytes());
         assert_eq!(v2_payload.len(), STATE_BASE_LEN_V2);

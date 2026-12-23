@@ -7,8 +7,13 @@ pub mod session;
 
 use buffers::ResolutionBuffers;
 pub use effects::{
-    blend::LayerCompositor, crop::CropParams, curves::CurvesParams, stylize::StylizeParams,
-    texture::TextureParams, tone::EditParams,
+    blend::LayerCompositor,
+    crop::CropParams,
+    curves::CurvesParams,
+    cutout::{CutoutParams, CUTOUT_VIEW_COMPOSITE},
+    stylize::StylizeParams,
+    texture::TextureParams,
+    tone::EditParams,
 };
 use kornia_image::{Image, ImageSize};
 use kornia_imgproc::{interpolation::InterpolationMode, resize::resize_fast_u8};
@@ -126,7 +131,7 @@ impl PhotoEditorEngine {
         self.preview.out_height()
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture + curves + stylize pass on the preview buffer.
+    /// Execute the cutout + geometric + Linear-RGB tone/color + texture + curves + stylize pass on the preview buffer.
     pub fn render_preview(
         &mut self,
         params: &EditParams,
@@ -134,10 +139,30 @@ impl PhotoEditorEngine {
         texture: &TextureParams,
         stylize: &StylizeParams,
         crop: &CropParams,
+        cutout: &CutoutParams,
     ) -> Result<(), JsError> {
         self.preview
-            .render_pipeline(*params, curves, *texture, *stylize, crop, 1.0)?;
+            .render_pipeline(*params, curves, *texture, *stylize, crop, cutout, 1.0)?;
         Ok(())
+    }
+
+    /// Evaluate the preview cutout matte and return normalized `[x, y, w, h]` non-transparent
+    /// source-space subject bounds in `[0.0, 1.0]`.
+    pub fn compute_cutout_bounds(&mut self, cutout: &CutoutParams) -> Vec<f32> {
+        let clean = cutout.clone().sanitized();
+        let size = self.preview.linear_src.size();
+        if self
+            .preview
+            .cutout_state
+            .evaluate_matte(&clean, &self.preview.linear_src, 1.0)
+        {
+            self.preview
+                .cutout_state
+                .compute_active_matte_bounds(size)
+                .to_vec()
+        } else {
+            vec![0.0, 0.0, 1.0, 1.0]
+        }
     }
 
     /// Pointer to the preview `RGBA8` output slice inside WASM linear memory.
@@ -196,7 +221,8 @@ impl PhotoEditorEngine {
             .map_or(0, |stats| stats.probe_height())
     }
 
-    /// Execute the geometric + Linear-RGB tone/color + texture + curves + stylize pass on the full-resolution buffer.
+    /// Execute the cutout + geometric + Linear-RGB tone/color + texture + curves + stylize pass on the full-resolution buffer.
+    /// Diagnostic cutout view modes (Ruby Overlay / Alpha Matte) are always forced to `CUTOUT_VIEW_COMPOSITE` on export.
     pub fn render_full(
         &mut self,
         params: &EditParams,
@@ -204,6 +230,7 @@ impl PhotoEditorEngine {
         texture: &TextureParams,
         stylize: &StylizeParams,
         crop: &CropParams,
+        cutout: &CutoutParams,
     ) -> Result<(), JsError> {
         let full_max = self.full.src_width().max(self.full.src_height()) as f32;
         let prev_max = self
@@ -212,8 +239,17 @@ impl PhotoEditorEngine {
             .max(self.preview.src_height())
             .max(1) as f32;
         let res_scale = (full_max / prev_max).max(1.0);
-        self.full
-            .render_pipeline(*params, curves, *texture, *stylize, crop, res_scale)?;
+        let mut export_cutout = cutout.clone();
+        export_cutout.view_mode = CUTOUT_VIEW_COMPOSITE;
+        self.full.render_pipeline(
+            *params,
+            curves,
+            *texture,
+            *stylize,
+            crop,
+            &export_cutout,
+            res_scale,
+        )?;
         Ok(())
     }
 
@@ -253,11 +289,12 @@ mod tests {
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
+        let cutout = CutoutParams::neutral();
         engine
-            .render_preview(&params, &curves, &texture, &stylize, &crop)
+            .render_preview(&params, &curves, &texture, &stylize, &crop, &cutout)
             .expect("preview render should succeed");
         engine
-            .render_full(&params, &curves, &texture, &stylize, &crop)
+            .render_full(&params, &curves, &texture, &stylize, &crop, &cutout)
             .expect("full render should succeed");
 
         assert_eq!(engine.preview_rgba_len(), 100 * 50 * 4);
@@ -283,12 +320,13 @@ mod tests {
         let curves = CurvesParams::neutral();
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
+        let cutout = CutoutParams::neutral();
 
         engine
-            .render_preview(&neutral, &curves, &texture, &stylize, &crop)
+            .render_preview(&neutral, &curves, &texture, &stylize, &crop, &cutout)
             .expect("cropped preview should render");
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &crop, &cutout)
             .expect("cropped full-res should render");
 
         assert_eq!(engine.preview_out_width(), 50);
@@ -318,9 +356,10 @@ mod tests {
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
+        let cutout = CutoutParams::neutral();
 
         engine
-            .render_full(&invert_only, &curves, &texture, &stylize, &crop)
+            .render_full(&invert_only, &curves, &texture, &stylize, &crop, &cutout)
             .expect("invert render should succeed");
 
         let out =
@@ -377,7 +416,7 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &curves, &texture, &stylize, &crop)
+                .render_full(&neutral, &curves, &texture, &stylize, &crop, &CutoutParams::neutral())
                 .expect("monochrome dither render should succeed");
 
             let out = unsafe {
@@ -414,7 +453,7 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &curves, &texture, &stylize, &crop)
+                .render_full(&neutral, &curves, &texture, &stylize, &crop, &CutoutParams::neutral())
                 .expect("picked palette render should succeed");
 
             let out = unsafe {
@@ -466,7 +505,7 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &curves, &texture, &mono_halftone, &crop)
+            .render_full(&neutral, &curves, &texture, &mono_halftone, &crop, &CutoutParams::neutral())
             .expect("mono halftone render should succeed");
         let out_mono =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -489,7 +528,7 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &curves, &texture, &cmyk_halftone, &crop)
+            .render_full(&neutral, &curves, &texture, &cmyk_halftone, &crop, &CutoutParams::neutral())
             .expect("cmyk halftone render should succeed");
         let out_cmyk =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -517,7 +556,7 @@ mod tests {
         let rotated = CropParams::new(0.0, 0.0, 1.0, 1.0, 45.0, 0.0, 0.0, 0.0);
 
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &rotated)
+            .render_full(&neutral, &curves, &texture, &stylize, &rotated, &CutoutParams::neutral())
             .expect("rotated render should succeed");
 
         let out =
@@ -550,11 +589,12 @@ mod tests {
         let mut inside_crop = CropParams::neutral();
         inside_crop.set_free_crop_polygon(&triangle, false, true);
 
+        let cutout = CutoutParams::neutral();
         engine
-            .render_preview(&neutral, &curves, &texture, &stylize, &inside_crop)
+            .render_preview(&neutral, &curves, &texture, &stylize, &inside_crop, &cutout)
             .expect("inside preview should render");
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &inside_crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &inside_crop, &cutout)
             .expect("inside full should render");
 
         assert_eq!(engine.preview_out_width(), 40);
@@ -574,7 +614,7 @@ mod tests {
         let mut outside_crop = CropParams::neutral();
         outside_crop.set_free_crop_polygon(&triangle, true, true);
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &outside_crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &outside_crop, &cutout)
             .expect("outside full should render");
 
         assert_eq!(engine.full_out_width(), 160);
@@ -591,7 +631,7 @@ mod tests {
         // Clearing back to neutral restores full opaque 160x160
         let reset = CropParams::neutral();
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &reset)
+            .render_full(&neutral, &curves, &texture, &stylize, &reset, &cutout)
             .expect("neutral reset should render");
         let out_reset =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -622,12 +662,13 @@ mod tests {
         let texture = TextureParams::neutral();
         let stylize = StylizeParams::neutral();
         let crop = CropParams::neutral();
+        let cutout = CutoutParams::neutral();
 
         engine
-            .render_preview(&neutral, &curves, &texture, &stylize, &crop)
+            .render_preview(&neutral, &curves, &texture, &stylize, &crop, &cutout)
             .expect("curves preview should render");
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &crop)
+            .render_full(&neutral, &curves, &texture, &stylize, &crop, &cutout)
             .expect("curves full should render");
 
         let out =
@@ -649,5 +690,69 @@ mod tests {
         assert_eq!(probe[0], 0);
         assert!((probe[3] as i32 - 128).abs() <= 1);
         assert_eq!(probe[6], 255);
+    }
+
+    #[test]
+    fn engine_color_key_cutout_ruby_overlay_and_export_composite_safeguard() {
+        let width = 80;
+        let height = 80;
+        let mut rgba = vec![0u8; width * height * 4];
+        for (i, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = i % width;
+            let y = i / width;
+            if (20..60).contains(&x) && (20..60).contains(&y) {
+                *px = [30, 60, 200, 255]; // blue center subject
+            } else {
+                *px = [245, 245, 245, 255]; // bright white backdrop
+            }
+        }
+
+        let mut engine =
+            PhotoEditorEngine::new(&rgba, width, height, 64).expect("engine should initialize");
+
+        let ruby_cutout = CutoutParams::new(
+            true,
+            effects::cutout::CUTOUT_SOURCE_COLOR_AUTO_BORDER,
+            false,
+            24.0,
+            8.0,
+            0.45,
+            0.0,
+            0.0,
+            false,
+            0.0,
+            0.0,
+            0.65,
+            true,
+            effects::cutout::CUTOUT_VIEW_RUBY_OVERLAY,
+        );
+        let bounds = engine.compute_cutout_bounds(&ruby_cutout);
+        assert_eq!(bounds.len(), 4);
+        assert!(bounds[0] > 0.15 && bounds[2] < 0.70);
+
+        let neutral = EditParams::neutral();
+        let curves = CurvesParams::neutral();
+        let texture = TextureParams::neutral();
+        let stylize = StylizeParams::neutral();
+        let crop = CropParams::neutral();
+
+        // Preview in Ruby Overlay keeps alpha = 255 for visual brush context
+        engine
+            .render_preview(&neutral, &curves, &texture, &stylize, &crop, &ruby_cutout)
+            .expect("ruby preview should render");
+        let prev_out = unsafe {
+            std::slice::from_raw_parts(engine.preview_rgba_ptr(), engine.preview_rgba_len())
+        };
+        assert_eq!(prev_out[3], 255);
+
+        // Full-res export automatically enforces CUTOUT_VIEW_COMPOSITE (transparent background!)
+        engine
+            .render_full(&neutral, &curves, &texture, &stylize, &crop, &ruby_cutout)
+            .expect("full export should render composite");
+        let full_out =
+            unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
+        assert_eq!(full_out[3], 0);
+        let center_idx = (40 * width + 40) * 4;
+        assert_eq!(full_out[center_idx + 3], 255);
     }
 }

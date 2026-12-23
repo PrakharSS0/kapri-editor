@@ -36,6 +36,15 @@ export function App() {
     textureParams,
     stylizeParams,
     cropParams,
+    cutoutParams,
+    cutoutTool,
+    setCutoutTool,
+    cutoutBrushRadius,
+    setCutoutBrushRadius,
+    cutoutBrushHardness,
+    setCutoutBrushHardness,
+    previewTrimmedInCutoutTab,
+    setPreviewTrimmedInCutoutTab,
     cropTool,
     cropPreset,
     customAspectLabel,
@@ -46,6 +55,7 @@ export function App() {
     hasCurvesEdits,
     hasStylizeEdits,
     hasCropOrTransformEdits,
+    hasCutoutEdits,
     hasEdits,
     hasUnexportedProject,
     selectedLayerHasResettableState,
@@ -54,6 +64,7 @@ export function App() {
     selectedLayerCroppedDimensions,
     exportDimensions,
     showInteractiveCropOverlay,
+    showInteractiveCutoutOverlay,
     lastRenderMs,
     isLoadingImage,
     isRestoringSession,
@@ -106,6 +117,15 @@ export function App() {
     updateCropTransform,
     stepRotation90,
     resetCropOnly,
+    activateCutoutSourceMode,
+    pickCutoutSeedColor,
+    updateCutoutParam,
+    resetCutoutParam,
+    beginCutoutBrushStroke,
+    updateActiveCutoutBrushStroke,
+    undoLastCutoutBrushStroke,
+    clearCutoutBrushStrokes,
+    resetCutoutOnly,
     resetAllParams,
     exportFullResolution,
   } = usePhotoEditor();
@@ -474,6 +494,10 @@ export function App() {
             cropTool={cropTool}
             lockedPixelRatio={activePresetRatio}
             showCropOverlay={showInteractiveCropOverlay}
+            showCutoutOverlay={showInteractiveCutoutOverlay}
+            cutoutTool={cutoutTool}
+            cutoutBrushRadius={cutoutBrushRadius}
+            cutoutBrushHardness={cutoutBrushHardness}
             isCurvesEyedropperActive={
               activeTab === "curves" && isCurvesEyedropperActive
             }
@@ -498,6 +522,11 @@ export function App() {
             onChangeFreeCrop={updateFreeCrop}
             onEyedropperHoverTone={setEyedropperHoverTone}
             onChangeCurveChannelPoints={updateCurveChannelPoints}
+            onSelectCutoutTool={setCutoutTool}
+            onChangeCutoutBrushRadius={setCutoutBrushRadius}
+            onPickCutoutSeedColor={pickCutoutSeedColor}
+            onBeginCutoutBrushStroke={beginCutoutBrushStroke}
+            onUpdateCutoutBrushStroke={updateActiveCutoutBrushStroke}
             onDropOverlayFile={addOverlayImage}
           />
           {showInspectorPanel && (
@@ -516,6 +545,11 @@ export function App() {
               textureParams={textureParams}
               stylizeParams={stylizeParams}
               cropParams={cropParams}
+              cutoutParams={cutoutParams}
+              cutoutTool={cutoutTool}
+              cutoutBrushRadius={cutoutBrushRadius}
+              cutoutBrushHardness={cutoutBrushHardness}
+              previewTrimmedInCutoutTab={previewTrimmedInCutoutTab}
               cropTool={cropTool}
               cropPreset={cropPreset}
               customRatioLabel={customAspectLabel}
@@ -525,6 +559,7 @@ export function App() {
               hasCurvesEdits={hasCurvesEdits}
               hasStylizeEdits={hasStylizeEdits}
               hasCropOrTransformEdits={hasCropOrTransformEdits}
+              hasCutoutEdits={hasCutoutEdits}
               disabled={isLoadingImage || isExporting}
               onChangeParam={updateParam}
               onResetParam={resetParam}
@@ -548,6 +583,16 @@ export function App() {
               onChangeCropTransform={updateCropTransform}
               onStepRotation90={stepRotation90}
               onResetCrop={resetCropOnly}
+              onSelectCutoutSourceMode={activateCutoutSourceMode}
+              onSelectCutoutTool={setCutoutTool}
+              onChangeCutoutBrushRadius={setCutoutBrushRadius}
+              onChangeCutoutBrushHardness={setCutoutBrushHardness}
+              onSetPreviewTrimmedInCutout={setPreviewTrimmedInCutoutTab}
+              onChangeCutoutParam={updateCutoutParam}
+              onResetCutoutParam={resetCutoutParam}
+              onUndoCutoutBrushStroke={undoLastCutoutBrushStroke}
+              onClearCutoutBrushStrokes={clearCutoutBrushStrokes}
+              onResetCutout={resetCutoutOnly}
             />
           )}
         </main>

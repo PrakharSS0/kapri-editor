@@ -38,6 +38,8 @@ pub struct CropParams {
     free_crop_invert: bool,
     /// When `true` and `!free_crop_invert`, trims output dimensions tightly to the polygon's bounding box
     free_crop_trim_bounds: bool,
+    /// Optional normalized `[x, y, w, h]` post-affine trim bounds from an active Cutout ("Trim Bounds to Subject")
+    subject_trim_bounds: Option<[f32; 4]>,
 }
 
 impl Default for CropParams {
@@ -54,6 +56,7 @@ impl Default for CropParams {
             free_crop_points: Vec::new(),
             free_crop_invert: false,
             free_crop_trim_bounds: false,
+            subject_trim_bounds: None,
         }
     }
 }
@@ -84,8 +87,23 @@ impl CropParams {
             free_crop_points: Vec::new(),
             free_crop_invert: false,
             free_crop_trim_bounds: false,
+            subject_trim_bounds: None,
         }
         .sanitized()
+    }
+
+    /// Attach normalized `[x, y, w, h]` post-affine subject trim bounds when Cutout "Trim to Subject" is active.
+    pub fn set_subject_trim_bounds(&mut self, bx: f32, by: f32, bw: f32, bh: f32) {
+        if bx.is_finite() && by.is_finite() && bw.is_finite() && bh.is_finite() && bw > 0.0 && bh > 0.0
+        {
+            let x = bx.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+            let y = by.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+            let w = bw.clamp(MIN_CROP_FRACTION, 1.0 - x);
+            let h = bh.clamp(MIN_CROP_FRACTION, 1.0 - y);
+            self.subject_trim_bounds = Some([x, y, w, h]);
+        } else {
+            self.subject_trim_bounds = None;
+        }
     }
 
     /// Attach a closed freeform pen polygon (`xy_pairs` = `[x0, y0, x1, y1, ...]` in `[0.0, 1.0]`).
@@ -185,6 +203,13 @@ impl CropParams {
             } else {
                 false
             },
+            subject_trim_bounds: self.subject_trim_bounds.map(|[bx, by, bw, bh]| {
+                let sx = finite_or(bx, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+                let sy = finite_or(by, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+                let sw = finite_or(bw, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - sx);
+                let sh = finite_or(bh, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - sy);
+                [sx, sy, sw, sh]
+            }),
         }
     }
 
@@ -204,38 +229,52 @@ impl CropParams {
     }
 
     /// Computes the effective normalized `[x, y, w, h]` output window, intersecting with the
-    /// freeform polygon's axis-aligned bounding box when `free_crop_trim_bounds && !free_crop_invert`.
+    /// freeform polygon's axis-aligned bounding box (when `free_crop_trim_bounds && !free_crop_invert`)
+    /// and any active Cutout `subject_trim_bounds`.
     pub fn effective_crop_box(&self) -> (f32, f32, f32, f32) {
         let finite_or = |val: f32, fallback: f32| if val.is_finite() { val } else { fallback };
 
-        let base_x = finite_or(self.crop_x, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
-        let base_y = finite_or(self.crop_y, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
-        let base_w = finite_or(self.crop_w, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - base_x);
-        let base_h = finite_or(self.crop_h, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - base_y);
+        let mut left = finite_or(self.crop_x, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let mut top = finite_or(self.crop_y, 0.0).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let base_w = finite_or(self.crop_w, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - left);
+        let base_h = finite_or(self.crop_h, 1.0).clamp(MIN_CROP_FRACTION, 1.0 - top);
+        let mut right = left + base_w;
+        let mut bottom = top + base_h;
 
-        if !self.has_polygon_mask() || self.free_crop_invert || !self.free_crop_trim_bounds {
-            return (base_x, base_y, base_w, base_h);
+        if self.has_polygon_mask() && !self.free_crop_invert && self.free_crop_trim_bounds {
+            let mut min_x = 1.0_f32;
+            let mut max_x = 0.0_f32;
+            let mut min_y = 1.0_f32;
+            let mut max_y = 0.0_f32;
+            for &[px, py] in &self.free_crop_points {
+                let cx = finite_or(px, 0.0).clamp(0.0, 1.0);
+                let cy = finite_or(py, 0.0).clamp(0.0, 1.0);
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+            }
+            left = left.max(min_x);
+            top = top.max(min_y);
+            right = right.min(max_x);
+            bottom = bottom.min(max_y);
         }
 
-        let mut min_x = 1.0_f32;
-        let mut max_x = 0.0_f32;
-        let mut min_y = 1.0_f32;
-        let mut max_y = 0.0_f32;
-        for &[px, py] in &self.free_crop_points {
-            let cx = finite_or(px, 0.0).clamp(0.0, 1.0);
-            let cy = finite_or(py, 0.0).clamp(0.0, 1.0);
-            min_x = min_x.min(cx);
-            max_x = max_x.max(cx);
-            min_y = min_y.min(cy);
-            max_y = max_y.max(cy);
+        if let Some([sx, sy, sw, sh]) = self.subject_trim_bounds {
+            let cx = finite_or(sx, 0.0).clamp(0.0, 1.0);
+            let cy = finite_or(sy, 0.0).clamp(0.0, 1.0);
+            let cw = finite_or(sw, 1.0).clamp(0.0, 1.0 - cx);
+            let ch = finite_or(sh, 1.0).clamp(0.0, 1.0 - cy);
+            left = left.max(cx);
+            top = top.max(cy);
+            right = right.min(cx + cw);
+            bottom = bottom.min(cy + ch);
         }
 
-        let eff_left = base_x.max(min_x).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
-        let eff_top = base_y.max(min_y).clamp(0.0, 1.0 - MIN_CROP_FRACTION);
-        let eff_right = (base_x + base_w).min(max_x);
-        let eff_bottom = (base_y + base_h).min(max_y);
-        let eff_w = (eff_right - eff_left).clamp(MIN_CROP_FRACTION, 1.0 - eff_left);
-        let eff_h = (eff_bottom - eff_top).clamp(MIN_CROP_FRACTION, 1.0 - eff_top);
+        let eff_left = left.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let eff_top = top.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
+        let eff_w = (right - eff_left).clamp(MIN_CROP_FRACTION, 1.0 - eff_left);
+        let eff_h = (bottom - eff_top).clamp(MIN_CROP_FRACTION, 1.0 - eff_top);
 
         (eff_left, eff_top, eff_w, eff_h)
     }

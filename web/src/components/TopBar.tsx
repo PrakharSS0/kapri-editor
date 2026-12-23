@@ -387,6 +387,13 @@ export function TopBar({
               onSelectCropTool("pen");
             },
           },
+          {
+            kind: "item",
+            label: "Background Cutout (Backdrop & Key)",
+            checked: hasDoc && activeTab === "cutout",
+            disabled: !hasDoc,
+            onSelect: () => activateTool("cutout"),
+          },
           { kind: "divider" },
           {
             kind: "item",
