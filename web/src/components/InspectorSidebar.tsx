@@ -39,6 +39,7 @@ interface InspectorSidebarProps {
   selectedLayerIsBackground: boolean;
   selectedLayerVisible: boolean;
   activeTab: InspectorTab;
+  visibleTabs: Record<InspectorTab, boolean>;
   onSelectTab: (tab: InspectorTab) => void;
   params: EditParamsData;
   curvesParams: CurvesParamsData;
@@ -132,6 +133,7 @@ export function InspectorSidebar({
   selectedLayerIsBackground,
   selectedLayerVisible,
   activeTab,
+  visibleTabs,
   onSelectTab,
   params,
   curvesParams,
@@ -191,7 +193,7 @@ export function InspectorSidebar({
   onClearCutoutBrushStrokes,
   onResetCutout,
 }: InspectorSidebarProps) {
-  const tabs: {
+  const allTabs: {
     id: InspectorTab;
     label: string;
     icon: typeof Sliders;
@@ -229,6 +231,25 @@ export function InspectorSidebar({
     },
   ];
 
+  const tabs = allTabs.filter((t) => visibleTabs[t.id]);
+  const hasVisibleTabs = tabs.length > 0;
+  const effectiveTab: InspectorTab | null = hasVisibleTabs
+    ? visibleTabs[activeTab]
+      ? activeTab
+      : tabs[0].id
+    : null;
+
+  const tabGridColsClass =
+    tabs.length <= 1
+      ? "grid-cols-1"
+      : tabs.length === 2
+        ? "grid-cols-2"
+        : tabs.length === 3
+          ? "grid-cols-3"
+          : tabs.length === 4
+            ? "grid-cols-4"
+            : "grid-cols-5";
+
   return (
     <aside className="w-full lg:w-86 shrink-0 border-t lg:border-t-0 lg:border-l border-ink-800 bg-[#0f0f0f] flex flex-col max-h-[45vh] lg:max-h-none select-none">
       <div className="px-3.5 py-2 border-b border-ink-800 bg-[#131313] flex items-center justify-between gap-2 shrink-0">
@@ -258,42 +279,48 @@ export function InspectorSidebar({
         )}
       </div>
 
-      <div className="p-2 border-b border-ink-800 shrink-0">
-        <div
-          role="tablist"
-          aria-label="Editor tool sections"
-          className="grid grid-cols-5 gap-1"
-        >
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const isActive = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => onSelectTab(t.id)}
-                className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 text-[10.5px] font-medium cursor-pointer ${
-                  isActive ? "retro-btn-active font-semibold" : "retro-btn"
-                }`}
-              >
-                <Icon className="w-3 h-3 shrink-0" />
-                <span>{t.label}</span>
-                {t.edited && (
-                  <span
-                    className={`w-1.5 h-1.5 shrink-0 ${
-                      isActive ? "bg-black" : "bg-white"
-                    }`}
-                  />
-                )}
-              </button>
-            );
-          })}
+      {hasVisibleTabs && (
+        <div className="p-2 border-b border-ink-800 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Editor tool sections"
+            className={`grid ${tabGridColsClass} gap-1`}
+          >
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const isActive = effectiveTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => onSelectTab(t.id)}
+                  className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 text-[10.5px] font-medium cursor-pointer ${
+                    isActive ? "retro-btn-active font-semibold" : "retro-btn"
+                  }`}
+                >
+                  <Icon className="w-3 h-3 shrink-0" />
+                  <span>{t.label}</span>
+                  {t.edited && (
+                    <span
+                      className={`w-1.5 h-1.5 shrink-0 ${
+                        isActive ? "bg-black" : "bg-white"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
-      {activeTab === "adjustments" ? (
+      {effectiveTab === null ? (
+        <div className="flex-1 flex items-center justify-center px-5 text-center text-xs text-ink-400">
+          No inspector tabs are visible. Enable tabs from the View menu.
+        </div>
+      ) : effectiveTab === "adjustments" ? (
         <AdjustmentsPanel
           params={params}
           texture={textureParams}
@@ -305,7 +332,7 @@ export function InspectorSidebar({
           onResetTexture={onResetTextureParam}
           onResetSection={onResetToneAndColor}
         />
-      ) : activeTab === "curves" ? (
+      ) : effectiveTab === "curves" ? (
         <CurvesPanel
           curves={curvesParams}
           histogram={curvesHistogram}
@@ -321,7 +348,7 @@ export function InspectorSidebar({
           onApplyPreset={onApplyCurvePreset}
           onResetAllCurves={onResetCurves}
         />
-      ) : activeTab === "effects" ? (
+      ) : effectiveTab === "effects" ? (
         <EffectsPanel
           stylize={stylizeParams}
           hasEdits={hasStylizeEdits}
@@ -330,7 +357,7 @@ export function InspectorSidebar({
           onResetParam={onResetStylizeParam}
           onResetSection={onResetStylize}
         />
-      ) : activeTab === "crop" ? (
+      ) : effectiveTab === "crop" ? (
         <CropPanel
           crop={cropParams}
           cropTool={cropTool}

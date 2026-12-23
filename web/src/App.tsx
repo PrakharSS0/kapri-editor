@@ -9,10 +9,62 @@ import { LayersSidebar } from "./components/LayersSidebar";
 import { SplashScreen } from "./components/SplashScreen";
 import { TopBar } from "./components/TopBar";
 import { usePhotoEditor } from "./hooks/usePhotoEditor";
-import type { ExportFormat } from "./types/editor";
+import type { ExportFormat, InspectorTab } from "./types/editor";
 
 const UNEXPORTED_QUIT_MESSAGE =
   "Project is not saved/exported, do you still want to quit?";
+
+const INSPECTOR_TABS_STORAGE_KEY = "kapri.inspectorVisibleTabs";
+
+type InspectorVisibleTabs = Record<InspectorTab, boolean>;
+
+const DEFAULT_INSPECTOR_VISIBLE_TABS: InspectorVisibleTabs = {
+  adjustments: true,
+  curves: false,
+  effects: true,
+  crop: true,
+  cutout: false,
+};
+
+const INSPECTOR_TAB_ORDER: InspectorTab[] = [
+  "adjustments",
+  "curves",
+  "effects",
+  "crop",
+  "cutout",
+];
+
+function loadInspectorVisibleTabs(): InspectorVisibleTabs {
+  try {
+    const raw = window.localStorage.getItem(INSPECTOR_TABS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_INSPECTOR_VISIBLE_TABS };
+    const parsed = JSON.parse(raw) as Partial<InspectorVisibleTabs>;
+    return {
+      adjustments:
+        typeof parsed.adjustments === "boolean"
+          ? parsed.adjustments
+          : DEFAULT_INSPECTOR_VISIBLE_TABS.adjustments,
+      curves:
+        typeof parsed.curves === "boolean"
+          ? parsed.curves
+          : DEFAULT_INSPECTOR_VISIBLE_TABS.curves,
+      effects:
+        typeof parsed.effects === "boolean"
+          ? parsed.effects
+          : DEFAULT_INSPECTOR_VISIBLE_TABS.effects,
+      crop:
+        typeof parsed.crop === "boolean"
+          ? parsed.crop
+          : DEFAULT_INSPECTOR_VISIBLE_TABS.crop,
+      cutout:
+        typeof parsed.cutout === "boolean"
+          ? parsed.cutout
+          : DEFAULT_INSPECTOR_VISIBLE_TABS.cutout,
+    };
+  } catch {
+    return { ...DEFAULT_INSPECTOR_VISIBLE_TABS };
+  }
+}
 
 export function App() {
   const {
@@ -135,6 +187,45 @@ export function App() {
   const [zoomScale, setZoomScale] = useState<number | "fit">("fit");
   const [showLayersPanel, setShowLayersPanel] = useState(true);
   const [showInspectorPanel, setShowInspectorPanel] = useState(true);
+  const [inspectorVisibleTabs, setInspectorVisibleTabs] =
+    useState<InspectorVisibleTabs>(loadInspectorVisibleTabs);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        INSPECTOR_TABS_STORAGE_KEY,
+        JSON.stringify(inspectorVisibleTabs)
+      );
+    } catch {
+      // Ignore storage write errors (e.g. private browsing quota restrictions)
+    }
+  }, [inspectorVisibleTabs]);
+
+  const handleToggleInspectorTab = (tab: InspectorTab) => {
+    const nextVisible = !inspectorVisibleTabs[tab];
+    const updated: InspectorVisibleTabs = {
+      ...inspectorVisibleTabs,
+      [tab]: nextVisible,
+    };
+    setInspectorVisibleTabs(updated);
+
+    if (!nextVisible && activeTab === tab) {
+      if (tab === "curves") {
+        setIsCurvesEyedropperActive(false);
+      }
+      const fallbackTab = INSPECTOR_TAB_ORDER.find((id) => updated[id]);
+      if (fallbackTab) {
+        setActiveTab(fallbackTab);
+      }
+    }
+  };
+
+  const handleSelectInspectorTab = (tab: InspectorTab) => {
+    if (!inspectorVisibleTabs[tab]) {
+      setInspectorVisibleTabs((prev) => ({ ...prev, [tab]: true }));
+    }
+    setActiveTab(tab);
+  };
 
   useEffect(() => {
     setZoomScale("fit");
@@ -412,6 +503,7 @@ export function App() {
         zoomScale={zoomScale}
         showLayersPanel={showLayersPanel}
         showInspectorPanel={showInspectorPanel}
+        visibleInspectorTabs={inspectorVisibleTabs}
         onSelectFile={uploadImage}
         onAddOverlayImage={addOverlayImage}
         onSetComparing={setIsComparingOriginal}
@@ -427,7 +519,7 @@ export function App() {
         onDuplicateLayer={() => duplicateLayer()}
         onOpenExport={() => setIsExportDialogOpen(true)}
         onQuickExport={handleQuickExport}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectInspectorTab}
         onSelectCropTool={selectCropTool}
         onToggleCurvesEyedropper={setIsCurvesEyedropperActive}
         onToggleInvert={() => updateParam("invert", !params.invert)}
@@ -435,6 +527,7 @@ export function App() {
         onStepZoom={stepZoom}
         onToggleLayersPanel={() => setShowLayersPanel((v) => !v)}
         onToggleInspectorPanel={() => setShowInspectorPanel((v) => !v)}
+        onToggleInspectorTab={handleToggleInspectorTab}
         onOpenHelp={(sec) => setHelpSection(sec)}
       />
 
@@ -535,7 +628,8 @@ export function App() {
               selectedLayerIsBackground={selectedLayer.isBackground}
               selectedLayerVisible={selectedLayer.visible}
               activeTab={activeTab}
-              onSelectTab={setActiveTab}
+              visibleTabs={inspectorVisibleTabs}
+              onSelectTab={handleSelectInspectorTab}
               params={params}
               curvesParams={curvesParams}
               curvesHistogram={curvesHistogram}

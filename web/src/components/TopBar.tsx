@@ -36,6 +36,7 @@ interface TopBarProps {
   zoomScale: number | "fit";
   showLayersPanel: boolean;
   showInspectorPanel: boolean;
+  visibleInspectorTabs: Record<InspectorTab, boolean>;
   onSelectFile: (file: File) => void;
   onAddOverlayImage: (file: File) => void;
   onSetComparing: (comparing: boolean) => void;
@@ -59,6 +60,7 @@ interface TopBarProps {
   onStepZoom: (delta: number) => void;
   onToggleLayersPanel: () => void;
   onToggleInspectorPanel: () => void;
+  onToggleInspectorTab: (tab: InspectorTab) => void;
   onOpenHelp: (section: HelpSection) => void;
 }
 
@@ -107,6 +109,7 @@ export function TopBar({
   zoomScale,
   showLayersPanel,
   showInspectorPanel,
+  visibleInspectorTabs,
   onSelectFile,
   onAddOverlayImage,
   onSetComparing,
@@ -130,6 +133,7 @@ export function TopBar({
   onStepZoom,
   onToggleLayersPanel,
   onToggleInspectorPanel,
+  onToggleInspectorTab,
   onOpenHelp,
 }: TopBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -326,6 +330,37 @@ export function TopBar({
             checked: hasDoc && showInspectorPanel,
             disabled: !hasDoc,
             onSelect: onToggleInspectorPanel,
+          },
+          { kind: "divider" },
+          {
+            kind: "item",
+            label: "Show Adjust Tab",
+            checked: visibleInspectorTabs.adjustments,
+            onSelect: () => onToggleInspectorTab("adjustments"),
+          },
+          {
+            kind: "item",
+            label: "Show Curves Tab",
+            checked: visibleInspectorTabs.curves,
+            onSelect: () => onToggleInspectorTab("curves"),
+          },
+          {
+            kind: "item",
+            label: "Show Effects Tab",
+            checked: visibleInspectorTabs.effects,
+            onSelect: () => onToggleInspectorTab("effects"),
+          },
+          {
+            kind: "item",
+            label: "Show Crop Tab",
+            checked: visibleInspectorTabs.crop,
+            onSelect: () => onToggleInspectorTab("crop"),
+          },
+          {
+            kind: "item",
+            label: "Show Cutout Tab",
+            checked: visibleInspectorTabs.cutout,
+            onSelect: () => onToggleInspectorTab("cutout"),
           },
         ];
 
