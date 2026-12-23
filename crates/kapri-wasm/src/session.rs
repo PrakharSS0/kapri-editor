@@ -937,20 +937,7 @@ mod tests {
         crop.set_free_crop_polygon(&poly_flat, true, false);
 
         let mut cutout = CutoutParams::new(
-            true,
-            2,
-            true,
-            28.0,
-            10.0,
-            0.55,
-            0.22,
-            0.34,
-            true,
-            -0.15,
-            0.12,
-            0.75,
-            true,
-            0,
+            true, 2, true, 28.0, 10.0, 0.55, 0.22, 0.34, true, -0.15, 0.12, 0.75, true, 0,
         );
         let stroke_flat = [1.0_f32, 0.04, 0.65, 2.0, 0.3, 0.4, 0.5, 0.6];
         cutout.set_brush_strokes(&stroke_flat);
@@ -993,8 +980,24 @@ mod tests {
         let draft_pts = [0.25_f32, 0.3, 0.7, 0.6]; // 2 vertices, not yet closed
 
         let encoded = encode_layer_state(
-            true, true, 1.0, 0, 0.5, 0.5, 1.0, &edit, &curves, &texture, &stylize, &crop,
-            &draft_pts, false, false, true, &cutout, &[],
+            true,
+            true,
+            1.0,
+            0,
+            0.5,
+            0.5,
+            1.0,
+            &edit,
+            &curves,
+            &texture,
+            &stylize,
+            &crop,
+            &draft_pts,
+            false,
+            false,
+            true,
+            &cutout,
+            &[],
         );
         let decoded = decode_layer_state_inner(&encoded).expect("draft polygon state must decode");
         assert!(decoded.visible());

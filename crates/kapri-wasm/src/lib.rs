@@ -416,7 +416,14 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &curves, &texture, &stylize, &crop, &CutoutParams::neutral())
+                .render_full(
+                    &neutral,
+                    &curves,
+                    &texture,
+                    &stylize,
+                    &crop,
+                    &CutoutParams::neutral(),
+                )
                 .expect("monochrome dither render should succeed");
 
             let out = unsafe {
@@ -453,7 +460,14 @@ mod tests {
                 45.0,
             );
             engine
-                .render_full(&neutral, &curves, &texture, &stylize, &crop, &CutoutParams::neutral())
+                .render_full(
+                    &neutral,
+                    &curves,
+                    &texture,
+                    &stylize,
+                    &crop,
+                    &CutoutParams::neutral(),
+                )
                 .expect("picked palette render should succeed");
 
             let out = unsafe {
@@ -505,7 +519,14 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &curves, &texture, &mono_halftone, &crop, &CutoutParams::neutral())
+            .render_full(
+                &neutral,
+                &curves,
+                &texture,
+                &mono_halftone,
+                &crop,
+                &CutoutParams::neutral(),
+            )
             .expect("mono halftone render should succeed");
         let out_mono =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -528,7 +549,14 @@ mod tests {
             45.0,
         );
         engine
-            .render_full(&neutral, &curves, &texture, &cmyk_halftone, &crop, &CutoutParams::neutral())
+            .render_full(
+                &neutral,
+                &curves,
+                &texture,
+                &cmyk_halftone,
+                &crop,
+                &CutoutParams::neutral(),
+            )
             .expect("cmyk halftone render should succeed");
         let out_cmyk =
             unsafe { std::slice::from_raw_parts(engine.full_rgba_ptr(), engine.full_rgba_len()) };
@@ -556,7 +584,14 @@ mod tests {
         let rotated = CropParams::new(0.0, 0.0, 1.0, 1.0, 45.0, 0.0, 0.0, 0.0);
 
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &rotated, &CutoutParams::neutral())
+            .render_full(
+                &neutral,
+                &curves,
+                &texture,
+                &stylize,
+                &rotated,
+                &CutoutParams::neutral(),
+            )
             .expect("rotated render should succeed");
 
         let out =
@@ -614,7 +649,14 @@ mod tests {
         let mut outside_crop = CropParams::neutral();
         outside_crop.set_free_crop_polygon(&triangle, true, true);
         engine
-            .render_full(&neutral, &curves, &texture, &stylize, &outside_crop, &cutout)
+            .render_full(
+                &neutral,
+                &curves,
+                &texture,
+                &stylize,
+                &outside_crop,
+                &cutout,
+            )
             .expect("outside full should render");
 
         assert_eq!(engine.full_out_width(), 160);

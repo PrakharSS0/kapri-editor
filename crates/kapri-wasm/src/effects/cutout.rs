@@ -776,14 +776,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 /// Separable O(W * H) 2D box-filter mean (`radius` >= 1) with exact boundary window counts.
-fn box_mean_2d(
-    src: &[f32],
-    dst: &mut [f32],
-    tmp: &mut [f32],
-    w: usize,
-    h: usize,
-    radius: usize,
-) {
+fn box_mean_2d(src: &[f32], dst: &mut [f32], tmp: &mut [f32], w: usize, h: usize, radius: usize) {
     if w == 0 || h == 0 {
         return;
     }
@@ -1070,9 +1063,13 @@ fn rasterize_brush_strokes(matte: &mut [f32], w: usize, h: usize, strokes: &[Bru
             let by = p1[1] * hf;
 
             let min_x = ((ax.min(bx).floor() as isize) - r_pad).max(0) as usize;
-            let max_x = ((ax.max(bx).ceil() as isize) + r_pad).min((w as isize) - 1).max(0) as usize;
+            let max_x = ((ax.max(bx).ceil() as isize) + r_pad)
+                .min((w as isize) - 1)
+                .max(0) as usize;
             let min_y = ((ay.min(by).floor() as isize) - r_pad).max(0) as usize;
-            let max_y = ((ay.max(by).ceil() as isize) + r_pad).min((h as isize) - 1).max(0) as usize;
+            let max_y = ((ay.max(by).ceil() as isize) + r_pad)
+                .min((h as isize) - 1)
+                .max(0) as usize;
 
             let abx = bx - ax;
             let aby = by - ay;
@@ -1131,8 +1128,14 @@ mod tests {
             }
         }
 
-        let img = Image::<f32, 3>::new(ImageSize { width: w, height: h }, data)
-            .expect("valid test image");
+        let img = Image::<f32, 3>::new(
+            ImageSize {
+                width: w,
+                height: h,
+            },
+            data,
+        )
+        .expect("valid test image");
         let params = CutoutParams::new(
             true,
             CUTOUT_SOURCE_COLOR_AUTO_BORDER,
@@ -1183,8 +1186,14 @@ mod tests {
                 rgb[i + 2] = v;
             }
         }
-        let linear_src = Image::<f32, 3>::new(ImageSize { width: w, height: h }, rgb)
-            .expect("valid linear src");
+        let linear_src = Image::<f32, 3>::new(
+            ImageSize {
+                width: w,
+                height: h,
+            },
+            rgb,
+        )
+        .expect("valid linear src");
 
         let mut tier = CutoutTierState::new();
         let params = CutoutParams::new(
@@ -1211,9 +1220,14 @@ mod tests {
 
         // Linear-RGB defringing pulls contaminated boundary pixel back toward dark foreground (0.04)
         tier.active_matte[12 * w + 12] = 0.35;
-        let mut defringed =
-            Image::<f32, 3>::from_size_val(ImageSize { width: w, height: h }, 0.0)
-                .expect("valid dst");
+        let mut defringed = Image::<f32, 3>::from_size_val(
+            ImageSize {
+                width: w,
+                height: h,
+            },
+            0.0,
+        )
+        .expect("valid dst");
         tier.apply_linear_defringe(&linear_src, &mut defringed, 0.9, 1.0);
         let fringe_after = defringed.as_slice()[(12 * w + 12) * 3];
         assert!(
@@ -1252,8 +1266,14 @@ mod tests {
         let roundtripped = params.brush_strokes_flat();
         assert_eq!(roundtripped, packed);
 
-        let img = Image::<f32, 3>::from_size_val(ImageSize { width: 20, height: 20 }, 0.5)
-            .expect("valid image");
+        let img = Image::<f32, 3>::from_size_val(
+            ImageSize {
+                width: 20,
+                height: 20,
+            },
+            0.5,
+        )
+        .expect("valid image");
         let mut tier = CutoutTierState::new();
         assert!(tier.evaluate_matte(&params, &img, 1.0));
         // Center pixel (10, 10) erased to ~0.0

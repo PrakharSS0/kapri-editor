@@ -94,7 +94,12 @@ impl CropParams {
 
     /// Attach normalized `[x, y, w, h]` post-affine subject trim bounds when Cutout "Trim to Subject" is active.
     pub fn set_subject_trim_bounds(&mut self, bx: f32, by: f32, bw: f32, bh: f32) {
-        if bx.is_finite() && by.is_finite() && bw.is_finite() && bh.is_finite() && bw > 0.0 && bh > 0.0
+        if bx.is_finite()
+            && by.is_finite()
+            && bw.is_finite()
+            && bh.is_finite()
+            && bw > 0.0
+            && bh > 0.0
         {
             let x = bx.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
             let y = by.clamp(0.0, 1.0 - MIN_CROP_FRACTION);
